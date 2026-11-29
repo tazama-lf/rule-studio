@@ -67,6 +67,13 @@ export interface RuleRunResult {
   error?: string;
 }
 
+export interface RuleTestEnvStatus {
+  state: 'starting' | 'running';
+  image: string;
+  startedAt: string;
+  expiresAt: string;
+}
+
 export type RuleContainerState = 'deployed' | 'starting' | 'restarting' | 'stopped';
 
 export interface RuleDeploymentStatus {
@@ -82,6 +89,7 @@ export interface RuleDeploymentStatus {
   image?: string;
   startedAt?: string;
   runs?: Partial<Record<RuleRunResult['kind'], RuleRunResult>>;
+  testEnv?: RuleTestEnvStatus;
 }
 
 export interface RuleBuildJobResult {

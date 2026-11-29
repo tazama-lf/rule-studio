@@ -10,13 +10,17 @@ import {
   type RuleBuildJobResult,
   type RuleBuildProgress,
 } from './rule-pipeline.types';
+import { RuleTestEnvs } from './rule-test-env';
 
 @Processor(RULE_PIPELINE_QUEUE, { concurrency: 1 })
 export class RulePipelineProcessor extends WorkerHost {
   private readonly logger = new Logger(RulePipelineProcessor.name);
   private readonly pipeline: RulePipelineService;
 
-  constructor(@Inject(ARTIFACT_PROFILE) profile: ArtifactProfile) {
+  constructor(
+    @Inject(ARTIFACT_PROFILE) profile: ArtifactProfile,
+    private readonly testEnvs: RuleTestEnvs,
+  ) {
     super();
     this.pipeline = new RulePipelineService(profile);
   }
@@ -50,6 +54,7 @@ export class RulePipelineProcessor extends WorkerHost {
       built = err.partial;
       failure = { error: err.message, failedStage: err.stage };
     }
+    if (!failure && built.tests.success) await this.testEnvs.stopRule({ ruleId: source.ruleId, tenantId: source.tenantId ?? 'DEFAULT' });
     const { package: rulePackage, reportHtml, ...build } = built;
     return {
       build: {

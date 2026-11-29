@@ -7,13 +7,16 @@ jest.mock('react-hot-toast', () => ({ __esModule: true, default: { success: jest
 const mockDeploy = jest.fn();
 const mockRunRule = jest.fn();
 const mockRunEndToEnd = jest.fn();
+const mockStop = jest.fn();
 let mockDeployment: unknown;
 let mockDeployed: unknown;
+let mockRunning = false;
 jest.mock('../../../../../src/redux/Api/RulePipeline', () => ({
     useGetRuleDeploymentQuery: () => ({ data: mockDeployment }),
     useDeployRuleMutation: () => [mockDeploy, { isLoading: false, data: mockDeployed }],
-    useRunDeployedRuleMutation: () => [mockRunRule, { isLoading: false }],
+    useRunRuleMutation: () => [mockRunRule, { isLoading: mockRunning }],
     useRunEndToEndMutation: () => [mockRunEndToEnd, { isLoading: false }],
+    useStopTestEnvMutation: () => [mockStop, { isLoading: false }],
 }));
 
 import DeployedRule from '../../../../../src/pages/RuleEditor/Simulation/RulePipeline/DeployedRule';
@@ -65,33 +68,65 @@ describe('DeployedRule', () => {
         jest.clearAllMocks();
         mockDeployment = { enabled: true, deployed: false, network: 'tazama-core_default' };
         mockDeployed = undefined;
+        mockRunning = false;
     });
 
-    it('renders nothing when deployment is not configured', () => {
+    it('runs a passed build in a test Tazama without deployment configured, and offers no deploy', () => {
         mockDeployment = { enabled: false, deployed: false };
-        const { container } = render(<DeployedRule ruleId={24} build={build()} canRun />);
-        expect(container).toBeEmptyDOMElement();
+        render(<DeployedRule ruleId={24} build={build()} canRun />);
+
+        expect(screen.queryByRole('button', { name: /Deploy/ })).not.toBeInTheDocument();
+        expect(screen.queryByText('Not deployed')).not.toBeInTheDocument();
+        expect(screen.getByRole('button', { name: /Run rule/ })).toBeEnabled();
+        expect(screen.getByRole('button', { name: /Run end to end/ })).toBeEnabled();
+        expect(screen.getByText(/Both run in a test Tazama with only this rule in it, and send nothing to the shared Tazama\./)).toBeInTheDocument();
     });
 
-    it('deploys the image of a passed build, and only then allows runs', async () => {
+    it('deploys the image of a passed build, separately from running it', async () => {
         mockDeploy.mockReturnValue(resolved({ ok: true, container: 'trs-default-rule-021' }));
         render(<DeployedRule ruleId={24} build={build()} canRun />);
 
         expect(screen.getByText('Not deployed')).toBeInTheDocument();
-        expect(screen.getByRole('button', { name: /Run rule/ })).toBeDisabled();
-        expect(screen.getByRole('button', { name: /Run end to end/ })).toBeDisabled();
-        expect(screen.getByText('Deploy the image of build #12 to run this rule in Tazama.')).toBeInTheDocument();
+        expect(screen.getByRole('button', { name: /Run rule/ })).toBeEnabled();
 
         await userEvent.click(screen.getByRole('button', { name: /Deploy to Tazama/ }));
         expect(mockDeploy).toHaveBeenCalledWith(24);
         expect(toast.success).toHaveBeenCalledWith('Deployed to trs-default-rule-021');
     });
 
-    it('cannot deploy before Build & Test passes', () => {
+    it('cannot deploy or run before Build & Test passes', () => {
         render(<DeployedRule ruleId={24} build={build({ status: 'failed', image: undefined })} canRun />);
 
         expect(screen.getByRole('button', { name: /Deploy to Tazama/ })).toBeDisabled();
-        expect(screen.getByText('Build & Test has to pass before its image can be deployed.')).toBeInTheDocument();
+        expect(screen.getByRole('button', { name: /Run rule/ })).toBeDisabled();
+        expect(screen.getByRole('button', { name: /Run end to end/ })).toBeDisabled();
+        expect(screen.getByText('Build & Test has to pass before the rule can run.')).toBeInTheDocument();
+    });
+
+    it("shows the rule's test environment, says when it stops, and stops it on request", async () => {
+        mockStop.mockReturnValue(resolved({ stopped: true }));
+        const testEnv = { state: 'running', image: 'localhost:5055/tazama/default-rule-021@sha256:man', startedAt: '2026-11-10T10:05:00Z', expiresAt: '2026-11-10T10:20:00Z' }
+        mockDeployment = { enabled: false, deployed: false, testEnv };
+        render(<DeployedRule ruleId={24} build={build()} canRun />);
+
+        expect(screen.getByText('Test environment')).toBeInTheDocument();
+        expect(screen.getByText('Running')).toBeInTheDocument();
+        expect(screen.getByText(/since .* · stops at /)).toBeInTheDocument();
+        expect(screen.getByText(/Both use this rule's test Tazama, which stops on its own at .* or when a new build passes\./)).toBeInTheDocument();
+
+        await userEvent.click(screen.getByRole('button', { name: /Stop test environment/ }));
+        expect(mockStop).toHaveBeenCalledWith(24);
+        expect(toast.success).toHaveBeenCalledWith('Test environment stopped');
+    });
+
+    it('says that the first run starts a test environment', () => {
+        mockRunning = true;
+        mockDeployment = { enabled: false, deployed: false, testEnv: { state: 'starting', image: 'x', startedAt: '2026-11-10T10:05:00Z', expiresAt: '2026-11-10T10:20:00Z' } };
+        render(<DeployedRule ruleId={24} build={build()} canRun />);
+
+        expect(screen.getByText('Starting')).toBeInTheDocument();
+        expect(screen.getByText('Starting a test Tazama with only this rule in it. The first run takes up to a minute.')).toBeInTheDocument();
+        expect(screen.getByRole('button', { name: /Stop test environment/ })).toBeDisabled();
     });
 
     it('shows a deployment that failed', () => {
@@ -101,7 +136,7 @@ describe('DeployedRule', () => {
         expect(screen.getByText('Deployment failed: Updating network map 4.0.0 failed: HTTP 400')).toBeInTheDocument();
     });
 
-    it('runs the deployed rule and end to end, as often as asked', async () => {
+    it('runs the rule and end to end, as often as asked', async () => {
         mockDeployment = running;
         mockRunRule.mockReturnValue(resolved(ruleRun));
         mockRunEndToEnd.mockReturnValue(resolved(e2eRun));
@@ -145,20 +180,16 @@ describe('DeployedRule', () => {
         mockDeployment = { ...running, state: 'starting' };
         const { rerender } = render(<DeployedRule ruleId={24} build={build()} canRun />);
         expect(screen.getByText('Starting')).toBeInTheDocument();
-        expect(screen.getByText('The rule is starting. It counts as deployed once it has connected to NATS.')).toBeInTheDocument();
-        expect(screen.getByRole('button', { name: /Run rule/ })).toBeDisabled();
 
         mockDeployment = { ...running, state: 'restarting', restarts: 3 };
         rerender(<DeployedRule ruleId={24} build={build()} canRun />);
         expect(screen.getByText('Restarting')).toBeInTheDocument();
         expect(screen.getByText(/3 restarts/)).toBeInTheDocument();
-        expect(screen.getByText('The rule container is restarting. Redeploy it or check its logs.')).toBeInTheDocument();
 
         mockDeployment = { ...running, state: 'stopped', exitCode: 137 };
         rerender(<DeployedRule ruleId={24} build={build()} canRun />);
         expect(screen.getByText('Stopped')).toBeInTheDocument();
         expect(screen.getByText(/exited with code 137/)).toBeInTheDocument();
-        expect(screen.getByRole('button', { name: /Run end to end/ })).toBeDisabled();
         expect(screen.getByRole('button', { name: /Redeploy|Deploy to Tazama/ })).toBeEnabled();
 
         mockDeployment = { ...running, current: false, rule: '021@3.0.0' };
@@ -170,23 +201,25 @@ describe('DeployedRule', () => {
         mockDeployment = {
             ...running,
             runs: {
-                rule: { kind: 'rule', ok: false, ranAt: '2026-11-10T10:06:00Z', tookMs: 3, error: '021@4.0.0 is not deployed; deploy it first' },
+                rule: { kind: 'rule', ok: false, ranAt: '2026-11-10T10:06:00Z', tookMs: 3, error: 'event-adjudicator did not start' },
                 e2e: { kind: 'e2e', ok: false, ranAt: '2026-11-10T10:07:00Z', tookMs: 60000, error: 'No evaluation for m2 within 60 s' },
             },
         };
         render(<DeployedRule ruleId={24} build={build()} canRun />);
 
         expect(screen.getAllByText('Failed')).toHaveLength(2);
-        expect(screen.getByText('021@4.0.0 is not deployed; deploy it first')).toBeInTheDocument();
+        expect(screen.getByText('event-adjudicator did not start')).toBeInTheDocument();
         expect(screen.getByText('No evaluation for m2 within 60 s')).toBeInTheDocument();
     });
 
     it('lets only editors deploy and run, while everyone sees the results', () => {
-        mockDeployment = { ...running, runs: { rule: ruleRun } };
+        mockDeployment = { ...running, runs: { rule: ruleRun }, testEnv: { state: 'running', image: 'x', startedAt: '2026-11-10T10:05:00Z', expiresAt: '2026-11-10T10:20:00Z' } };
         render(<DeployedRule ruleId={24} build={build()} canRun={false} />);
 
         expect(screen.queryByRole('button', { name: /Run rule/ })).not.toBeInTheDocument();
         expect(screen.queryByRole('button', { name: /Deploy/ })).not.toBeInTheDocument();
+        expect(screen.queryByRole('button', { name: /Stop test environment/ })).not.toBeInTheDocument();
+        expect(screen.getByText('Test environment')).toBeInTheDocument();
         expect(screen.getByText('Rule result')).toBeInTheDocument();
     });
 });

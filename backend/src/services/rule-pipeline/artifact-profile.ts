@@ -25,10 +25,27 @@ export interface DeployProfile {
   envFile?: string;
   adminUrl: string;
   authUrl: string;
-  tmsUrl: string;
-  natsUtilsUrl: string;
   username: string;
   password: string;
+}
+
+export interface TestEnvImages {
+  postgres: string;
+  nats: string;
+  valkey: string;
+  natsUtilities: string;
+  tms: string;
+  eventDirector: string;
+  eventFlow: string;
+  typologyProcessor: string;
+  eventAdjudicator: string;
+}
+
+export interface TestEnvProfile {
+  images: TestEnvImages;
+  idleMs: number;
+  maxLifetimeMs: number;
+  limit: number;
 }
 
 export type GitProviderKind = 'gitea' | 'github' | 'none';
@@ -64,6 +81,7 @@ export interface ArtifactProfile {
   sources: PipelineSources;
   builder: BuilderSettings;
   deploy?: DeployProfile;
+  testEnv: TestEnvProfile;
 }
 
 const NPMJS = 'https://registry.npmjs.org';
@@ -123,10 +141,31 @@ function loadDeploy(env: NodeJS.ProcessEnv): DeployProfile | undefined {
     envFile: setting(env.RULE_DEPLOY_ENV_FILE),
     adminUrl: trimSlash(required(env.ADMIN_SERVICE_URL, 'ADMIN_SERVICE_URL', reason)),
     authUrl: trimSlash(required(env.TAZAMA_AUTH_URL, 'TAZAMA_AUTH_URL', reason)),
-    tmsUrl: trimSlash(required(env.TAZAMA_TMS_URL, 'TAZAMA_TMS_URL', reason)),
-    natsUtilsUrl: trimSlash(required(env.TAZAMA_NATS_UTILS_URL, 'TAZAMA_NATS_UTILS_URL', reason)),
     username: required(env.TAZAMA_API_USERNAME, 'TAZAMA_API_USERNAME', reason),
     password: required(env.TAZAMA_API_PASSWORD, 'TAZAMA_API_PASSWORD', reason),
+  };
+}
+
+const minutes = (value: string | undefined, fallback: number): number => (Number(value) || fallback) * 60_000;
+
+function loadTestEnv(env: NodeJS.ProcessEnv): TestEnvProfile {
+  const namespace = trimSlash(env.TAZAMA_IMAGE_NAMESPACE ?? 'tazamaorg');
+  const tazama = (name: string): string => `${namespace}/${name}:${env.TAZAMA_IMAGE_TAG ?? 'rc'}`;
+  return {
+    images: {
+      postgres: env.POSTGRES_IMAGE ?? 'postgres:18',
+      nats: env.NATS_IMAGE ?? 'nats:2',
+      valkey: env.VALKEY_IMAGE ?? 'valkey/valkey:7.2.5',
+      natsUtilities: env.NATS_UTILITIES_IMAGE ?? tazama('nats-utilities'),
+      tms: tazama('tms-service'),
+      eventDirector: tazama('event-director'),
+      eventFlow: tazama('event-flow'),
+      typologyProcessor: tazama('typology-processor'),
+      eventAdjudicator: tazama('event-adjudicator'),
+    },
+    idleMs: minutes(env.RULE_TEST_ENV_IDLE_MINUTES, 15),
+    maxLifetimeMs: minutes(env.RULE_TEST_ENV_MAX_MINUTES, 60),
+    limit: Number(env.RULE_TEST_ENV_LIMIT) || 2,
   };
 }
 
@@ -161,6 +200,7 @@ export function loadArtifactProfile(env: NodeJS.ProcessEnv = process.env): Artif
       stepTimeoutMs: env.RULE_STEP_TIMEOUT_SECONDS ? Number(env.RULE_STEP_TIMEOUT_SECONDS) * 1000 : undefined,
     },
     deploy: loadDeploy(env),
+    testEnv: loadTestEnv(env),
   };
 }
 

@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, jest } from '@jest/globals';
 import { loadArtifactProfile } from '../../src/services/rule-pipeline/artifact-profile';
 import type { RuleBuildJobData } from '../../src/services/rule-pipeline/rule-pipeline.types';
+import type { RuleTestEnvs } from '../../src/services/rule-pipeline/rule-test-env';
 
 const mockBuild = jest.fn<(source: unknown, options: { onStage?: (s: string) => void; onTests?: (tests: unknown, html?: string) => void }) => Promise<unknown>>();
 jest.mock('../../src/services/rule-pipeline/rule-pipeline.service', () => ({
@@ -36,7 +37,8 @@ function fakeJob() {
   };
 }
 
-const processor = (): RulePipelineProcessor => new RulePipelineProcessor(loadArtifactProfile({}));
+const stopRule = jest.fn<RuleTestEnvs['stopRule']>();
+const processor = (): RulePipelineProcessor => new RulePipelineProcessor(loadArtifactProfile({}), { stopRule } as unknown as RuleTestEnvs);
 
 describe('RulePipelineProcessor', () => {
   beforeEach(() => {
@@ -63,6 +65,7 @@ describe('RulePipelineProcessor', () => {
       { stage: 'test', tests: built.tests, reportHtml: '<html/>' },
       { stage: 'package', tests: built.tests, reportHtml: '<html/>' },
     ]);
+    expect(stopRule).toHaveBeenCalledWith({ ruleId: '903', tenantId: 'DEFAULT' });
   });
 
   it('keeps what a broken build produced, with the stage it broke at', async () => {
@@ -72,6 +75,7 @@ describe('RulePipelineProcessor', () => {
 
     expect(result).toMatchObject({ error: 'npm build failed (exit 2)', failedStage: 'package', reportHtml: '<html/>', build: { tests: built.tests } });
     expect(result.packageTgz).toBeUndefined();
+    expect(stopRule).not.toHaveBeenCalled();
   });
 
   it('fails the job on anything but a build error', async () => {

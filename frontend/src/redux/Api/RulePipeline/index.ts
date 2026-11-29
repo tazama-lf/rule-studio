@@ -80,6 +80,13 @@ export interface RuleRun {
     error?: string;
 }
 
+export interface RuleTestEnv {
+    state: "starting" | "running";
+    image: string;
+    startedAt: string;
+    expiresAt: string;
+}
+
 export interface RuleDeployment {
     enabled: boolean;
     deployed: boolean;
@@ -93,6 +100,7 @@ export interface RuleDeployment {
     image?: string;
     startedAt?: string;
     runs?: { rule?: RuleRun; e2e?: RuleRun };
+    testEnv?: RuleTestEnv;
 }
 
 export interface RulePipelineConfig {
@@ -131,12 +139,16 @@ export const rulePipelineApi = createApi({
             query: (ruleId) => ({ url: `rules/${ruleId}/deployment`, method: "POST" }),
             invalidatesTags: ["Deployment"],
         }),
-        runDeployedRule: builder.mutation<RuleRun, number>({
+        runRule: builder.mutation<RuleRun, number>({
             query: (ruleId) => ({ url: `rules/${ruleId}/runs/rule`, method: "POST" }),
             invalidatesTags: ["Deployment"],
         }),
         runEndToEnd: builder.mutation<RuleRun, number>({
             query: (ruleId) => ({ url: `rules/${ruleId}/runs/end-to-end`, method: "POST" }),
+            invalidatesTags: ["Deployment"],
+        }),
+        stopTestEnv: builder.mutation<{ stopped: boolean }, number>({
+            query: (ruleId) => ({ url: `rules/${ruleId}/test-env`, method: "DELETE" }),
             invalidatesTags: ["Deployment"],
         }),
         getLatestRuleBuild: builder.query<{ build: RuleBuild | null }, number>({
@@ -159,6 +171,7 @@ export const {
     useGetRuleBuildReportQuery,
     useGetRuleDeploymentQuery,
     useDeployRuleMutation,
-    useRunDeployedRuleMutation,
+    useRunRuleMutation,
     useRunEndToEndMutation,
+    useStopTestEnvMutation,
 } = rulePipelineApi;

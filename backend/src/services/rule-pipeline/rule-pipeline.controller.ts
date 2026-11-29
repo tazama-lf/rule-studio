@@ -1,4 +1,4 @@
-import { Controller, Get, Header, HttpCode, Param, ParseIntPipe, Post, Res, StreamableFile, UseGuards } from '@nestjs/common';
+import { Controller, Delete, Get, Header, HttpCode, Param, ParseIntPipe, Post, Res, StreamableFile, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiParam, ApiProduces, ApiResponse, ApiTags } from '@nestjs/swagger';
 import type { Response } from 'express';
 import { Audit } from '../../decorators/audit.decorator';
@@ -47,7 +47,7 @@ export class RulePipelineController {
   @ApiParam({ name: 'id', description: 'Numeric rule ID', example: 50, type: 'number' })
   @ApiOperation({
     summary: 'Deployed rule',
-    description: 'Whether the rule runs on Tazama, which version, and the latest result of each kind of run.',
+    description: 'Whether the rule runs on Tazama, which version, its test environment, and the latest result of each kind of run.',
   })
   async deployment(@Param('id', ParseIntPipe) id: number, @User() user: AuthenticatedUser): Promise<RuleDeploymentStatus> {
     return await this.builds.deployment(id, user);
@@ -72,10 +72,10 @@ export class RulePipelineController {
   @RequireAnyClaims(TazamaClaims.EDITOR)
   @ApiParam({ name: 'id', description: 'Numeric rule ID', example: 50, type: 'number' })
   @ApiOperation({
-    summary: 'Run the deployed rule',
+    summary: 'Run the rule in its test environment',
     description:
-      'Sends the latest transaction Tazama evaluated for the rule, with its data cache, straight to the deployed rule and returns its result. ' +
-      'Without one, a sample transaction goes through Tazama first.',
+      'Sends the latest transaction the test environment evaluated, with its data cache, straight to the rule and returns its result. ' +
+      'Without one, a sample transaction goes through the test environment first. Starts the environment if it is not running.',
   })
   async runRule(@Param('id', ParseIntPipe) id: number, @User() user: AuthenticatedUser): Promise<RuleRunResult> {
     return await this.builds.runRule(id, user);
@@ -88,10 +88,21 @@ export class RulePipelineController {
   @ApiParam({ name: 'id', description: 'Numeric rule ID', example: 50, type: 'number' })
   @ApiOperation({
     summary: 'Run a transaction end to end',
-    description: 'Sends a new pacs.008 and pacs.002 through TMS and returns the full evaluation, with the result of the deployed rule.',
+    description:
+      'Sends a new pacs.008 and pacs.002 through the TMS of the test environment and returns the full evaluation, with the result of the rule. ' +
+      'Starts the environment if it is not running.',
   })
   async runEndToEnd(@Param('id', ParseIntPipe) id: number, @User() user: AuthenticatedUser): Promise<RuleRunResult> {
     return await this.builds.runEndToEnd(id, user);
+  }
+
+  @Delete('/rules/:id/test-env')
+  @Audit()
+  @RequireAnyClaims(TazamaClaims.EDITOR)
+  @ApiParam({ name: 'id', description: 'Numeric rule ID', example: 50, type: 'number' })
+  @ApiOperation({ summary: 'Stop the test environment of the rule' })
+  async stopTestEnv(@Param('id', ParseIntPipe) id: number, @User() user: AuthenticatedUser): Promise<{ stopped: boolean }> {
+    return await this.builds.stopTestEnv(id, user);
   }
 
   @Get('/rules/:id/builds/latest')

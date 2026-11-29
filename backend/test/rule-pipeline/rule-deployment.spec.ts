@@ -24,7 +24,6 @@ import {
   flowProcessorOf,
   type NetworkMap,
   reasonOf,
-  replayNetworkMap,
   RuleDeployer,
   ruleTypology,
   withRuleTypology,
@@ -101,10 +100,7 @@ describe('rule typology and network map', () => {
     expect(reasonOf(config, { subRuleRef: '.99' })).toBeUndefined();
   });
 
-  it('replays to just this rule under a typology that Tazama has no config for, so no evaluation follows', () => {
-    expect(replayNetworkMap(target).messages).toEqual([
-      { id: 'pacs.002.001.12@1.0.0', cfg: '1.0.0', txTp: 'pacs.002.001.12', typologies: [{ id: 'typology-processor', cfg: 'trs-run-021@4.0.0', rules: [{ id: '021@4.0.0', cfg: '4.0.0' }] }] },
-    ]);
+  it('names the deployed container after the tenant and rule', () => {
     expect(containerName({ ruleId: '021', tenantId: 'tenant 001' })).toBe('trs-tenant-001-rule-021');
   });
 
@@ -125,8 +121,6 @@ describe('RuleDeployer', () => {
     network: 'tazama-core_default',
     adminUrl: 'http://admin:3100',
     authUrl: 'http://auth:3020/v1/auth',
-    tmsUrl: 'http://tms:3000',
-    natsUtilsUrl: 'http://nats-utilities:4000',
     username: 'api@tazama.org',
     password: 'secret',
   };
@@ -232,7 +226,7 @@ describe('RuleDeployer', () => {
     await expect(deployer.status(target)).resolves.toEqual({ enabled: true, deployed: false, network: 'tazama-core_default' });
   });
 
-  it('tells a container that has not connected yet, restarts or stopped from a deployed one, and runs nothing on it', async () => {
+  it('tells a container that has not connected yet, restarts or stopped from a deployed one', async () => {
     const deployer = new RuleDeployer(profile, image);
     const inspected = (state: Record<string, unknown>, restarts = 0) => ({
       Config: { Labels: { 'tazama.trs.rule': '021@4.0.0' }, Image: 'x' },
@@ -249,118 +243,5 @@ describe('RuleDeployer', () => {
     await expect(deployer.status(target)).resolves.toMatchObject({ state: 'restarting', restarts: 4, exitCode: 1 });
     mockInspectDeployed.mockResolvedValueOnce(inspected({ Running: false, ExitCode: 137 }));
     await expect(deployer.status(target)).resolves.toMatchObject({ state: 'stopped', exitCode: 137 });
-
-    mockInspectDeployed.mockResolvedValueOnce(inspected({ Running: false, ExitCode: 137 }));
-    await expect(deployer.runRule(target, 'm1')).rejects.toThrow('trs-default-rule-021 is stopped; redeploy it or check its logs');
-    expect(calls).toHaveLength(0);
-  });
-
-  it('replays an evaluated message, with its data cache, to the deployed rule and returns its result', async () => {
-    const transaction = { TxTp: 'pacs.002.001.12', TenantId: 'DEFAULT', FIToFIPmtSts: { GrpHdr: { MsgId: 'm1' } } };
-    routes['GET http://admin:3100/v1/admin/reports/getreportbymsgid'] = () => ({ status: 200, body: { data: { transaction, dataCache: { cdtrAcctId: 'c1' } } } });
-    routes['POST http://nats-utilities:4000/natsPublish'] = () => ({
-      status: 200,
-      body: { message: 'Transaction is valid', data: { transaction, ruleResult: { id: '021@4.0.0', subRuleRef: '.x01', prcgTm: 7 } } },
-    });
-
-    const result = await new RuleDeployer(profile, image).runRule(target, 'm1');
-
-    expect(result).toMatchObject({ kind: 'rule', ok: true, msgId: 'm1', reason: 'Insufficient transaction history' });
-    expect(result.result).toEqual({ id: '021@4.0.0', subRuleRef: '.x01', prcgTm: 7 });
-    const published = calls.find((c) => c.url.endsWith('/natsPublish'))?.body as Record<string, any>;
-    expect(published).toMatchObject({ awaitReply: true, destination: 'sub-rule-021@4.0.0', consumer: 'pub-rule-021@4.0.0', functionName: 'trs-run-021' });
-    expect(published.message).toMatchObject({ transaction, DataCache: { cdtrAcctId: 'c1' }, networkMap: replayNetworkMap(target) });
-  });
-
-  it('first puts a sample transaction through Tazama when there is no evaluated message to replay', async () => {
-    const tms = (): Array<{ TxTp: string }> => calls.filter((c) => c.url.startsWith('http://tms')).map((c) => c.body as { TxTp: string });
-    routes['POST http://tms:3000/v1/evaluate/iso20022/pacs.008.001.10'] = () => ({ status: 200 });
-    routes['POST http://tms:3000/v1/evaluate/iso20022/pacs.002.001.12'] = () => ({ status: 200 });
-    routes['GET http://admin:3100/v1/admin/reports/getreportbymsgid'] = () => ({
-      status: 200,
-      body: { data: { transaction: tms()[1], dataCache: {}, report: { status: 'NALT', tadpResult: { typologyResult: [] } } } },
-    });
-    routes['POST http://nats-utilities:4000/natsPublish'] = (body) => ({
-      status: 200,
-      body: { data: { transaction: (body as { message: { transaction: unknown } }).message.transaction, ruleResult: { subRuleRef: '.x01' } } },
-    });
-
-    const result = await new RuleDeployer(profile, image).runRule(target);
-
-    expect(tms().map((m) => m.TxTp)).toEqual(['pacs.008.001.10', 'pacs.002.001.12']);
-    expect(result).toMatchObject({ kind: 'rule', ok: true, msgId: msgIdOf(tms()[1] as never), result: { subRuleRef: '.x01' } });
-  });
-
-  it('refuses to replay a message Tazama never evaluated, of another type, or answered by another transaction', async () => {
-    const deployer = new RuleDeployer(profile, image);
-    routes['GET http://admin:3100/v1/admin/reports/getreportbymsgid'] = () => ({ status: 404 });
-    await expect(deployer.runRule(target, 'nope')).rejects.toThrow('Tazama has not evaluated a message with id nope');
-
-    routes['GET http://admin:3100/v1/admin/reports/getreportbymsgid'] = () => ({ status: 200, body: { data: { transaction: { TxTp: 'pacs.008.001.10' } } } });
-    await expect(deployer.runRule(target, 'm8')).rejects.toThrow('m8 is a pacs.008.001.10; rule 021@4.0.0 handles pacs.002.001.12');
-
-    const transaction = { TxTp: 'pacs.002.001.12', FIToFIPmtSts: { GrpHdr: { MsgId: 'm1' } } };
-    routes['GET http://admin:3100/v1/admin/reports/getreportbymsgid'] = () => ({ status: 200, body: { data: { transaction } } });
-    routes['POST http://nats-utilities:4000/natsPublish'] = () => ({
-      status: 200,
-      body: { data: { transaction: { FIToFIPmtSts: { GrpHdr: { MsgId: 'other' } } }, ruleResult: { subRuleRef: '.01' } } },
-    });
-    await expect(deployer.runRule(target, 'm1')).rejects.toThrow('another transaction arrived first');
-  });
-
-  it('runs nothing against a rule that is not deployed or runs another version', async () => {
-    const deployer = new RuleDeployer(profile, image);
-    mockInspectDeployed.mockRejectedValueOnce(new Error('no such container'));
-    await expect(deployer.runRule(target, 'm1')).rejects.toThrow('021@4.0.0 is not deployed');
-
-    await expect(deployer.endToEnd({ ...target, version: '5.0.0' })).rejects.toThrow('trs-default-rule-021 runs 021@4.0.0; deploy 021@5.0.0 first');
-    expect(calls).toHaveLength(0);
-  });
-
-  it('sends a pacs.008 and pacs.002 through TMS and finds the rule in the evaluation', async () => {
-    let polls = 0;
-    routes['POST http://tms:3000/v1/evaluate/iso20022/pacs.008.001.10'] = () => ({ status: 200, body: { message: 'Transaction is valid' } });
-    routes['POST http://tms:3000/v1/evaluate/iso20022/pacs.002.001.12'] = () => ({ status: 200, body: { message: 'Transaction is valid' } });
-    routes['GET http://admin:3100/v1/admin/reports/getreportbymsgid'] = () => {
-      polls += 1;
-      if (polls === 1) return { status: 404 };
-      return {
-        status: 200,
-        body: {
-          data: {
-            report: {
-              status: 'NALT',
-              tadpResult: { typologyResult: [{ cfg: 'trs-021@4.0.0', result: 0, ruleResults: [{ id: '021@4.0.0', subRuleRef: '.x01' }] }] },
-            },
-          },
-        },
-      };
-    };
-
-    const result = await new RuleDeployer(profile, image).endToEnd(target, 10_000);
-
-    const sent = calls.filter((c) => c.url.startsWith('http://tms'));
-    expect(sent.map((c) => (c.body as { TxTp: string }).TxTp)).toEqual(['pacs.008.001.10', 'pacs.002.001.12']);
-    expect(result).toMatchObject({
-      kind: 'e2e',
-      ok: true,
-      result: { id: '021@4.0.0', subRuleRef: '.x01' },
-      reason: 'Insufficient transaction history',
-      alert: { report: { status: 'NALT', tadpResult: { typologyResult: [{ cfg: 'trs-021@4.0.0', result: 0 }] } } },
-    });
-    expect(result.msgId).toBe(msgIdOf(sent[1].body as never));
-  });
-
-  it('fails the end-to-end check when TMS rejects the message or the rule is missing from the evaluation', async () => {
-    routes['POST http://tms:3000/v1/evaluate/iso20022/pacs.008.001.10'] = () => ({ status: 401, body: 'Unauthorized' });
-    await expect(new RuleDeployer(profile, image).endToEnd(target, 10_000)).rejects.toThrow('TMS rejected the pacs.008.001.10: HTTP 401');
-
-    routes['POST http://tms:3000/v1/evaluate/iso20022/pacs.008.001.10'] = () => ({ status: 200 });
-    routes['POST http://tms:3000/v1/evaluate/iso20022/pacs.002.001.12'] = () => ({ status: 200 });
-    routes['GET http://admin:3100/v1/admin/reports/getreportbymsgid'] = () => ({
-      status: 200,
-      body: { data: { report: { status: 'NALT', tadpResult: { typologyResult: [{ cfg: '999-901-902@4.0.0', ruleResults: [] }] } } } },
-    });
-    await expect(new RuleDeployer(profile, image).endToEnd(target, 10_000)).rejects.toThrow('has no result from 021@4.0.0 (typologies: 999-901-902@4.0.0)');
   });
 });

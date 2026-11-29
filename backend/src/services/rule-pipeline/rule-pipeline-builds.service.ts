@@ -5,7 +5,9 @@ import { FeatureFlagsService } from '../../common/feature-flags/feature-flags.se
 import type { AuthenticatedUser } from '../auth/auth.types';
 import { RulesService } from '../rules/rules.service';
 import type { ArtifactProfile } from './artifact-profile';
-import { type RuleConfiguration, RuleDeployer, type RuleTarget } from './rule-deployment';
+import { pinnedImage, type RuleConfiguration, RuleDeployer, type RuleTarget } from './rule-deployment';
+import { RuleRunner } from './rule-runs';
+import { RuleTestEnvs, type TestEnv } from './rule-test-env';
 import { assertValidRuleSource } from './rule-workspace';
 import {
   ARTIFACT_PROFILE,
@@ -68,13 +70,13 @@ export class RulePipelineBuildsService {
   private readonly logger = new Logger(RulePipelineBuildsService.name);
   private readonly deployer?: RuleDeployer;
   private readonly runs = new Map<string, RuleRuns>();
-  private readonly messages = new Map<string, string>();
 
   constructor(
     @InjectQueue(RULE_PIPELINE_QUEUE) private readonly queue: Queue<RuleBuildJobData, RuleBuildJobResult>,
     @Inject(ARTIFACT_PROFILE) private readonly profile: ArtifactProfile,
     private readonly rulesService: RulesService,
     private readonly features: FeatureFlagsService,
+    private readonly testEnvs: RuleTestEnvs,
   ) {
     this.deployer = profile.deploy && new RuleDeployer(profile.deploy, profile.image);
   }
@@ -161,25 +163,17 @@ export class RulePipelineBuildsService {
 
   async deployment(ruleDbId: number, user: AuthenticatedUser): Promise<RuleDeploymentStatus> {
     this.assertEnabled();
-    if (!this.deployer) return { enabled: false, deployed: false };
     const rule = await this.rulesService.getRuleById(ruleDbId, user);
     const [name, version] = ruleConfigIdOf(ruleDbId, rule.rule_config_id);
-    const status = await this.deployer.status({ ruleId: name.toLowerCase(), version, tenantId: user.tenantId });
-    return { ...status, runs: this.runs.get(this.runKey(ruleDbId, user)) ?? {} };
+    const target = { ruleId: name.toLowerCase(), version, tenantId: user.tenantId };
+    const status = this.deployer ? await this.deployer.status(target) : { enabled: false, deployed: false };
+    return { ...status, runs: this.runs.get(this.runKey(ruleDbId, user)) ?? {}, testEnv: this.testEnvs.status(target) };
   }
 
   async deploy(ruleDbId: number, user: AuthenticatedUser): Promise<RuleDeployResult> {
     const deployer = this.requireDeployer();
-    const build = await this.latest(ruleDbId);
-    if (build?.status !== 'passed' || !build.image?.digest) {
-      throw new BadRequestException('There is no passed build with a pushed image to deploy; run Build & Test first.');
-    }
     const target = await this.target(ruleDbId, user);
-    if (build.ruleId !== target.ruleId || build.version !== target.version) {
-      throw new BadRequestException(
-        `The last build is of ${build.ruleId}@${build.version}; run Build & Test for ${target.ruleId}@${target.version} first.`,
-      );
-    }
+    const build = await this.passedBuild(ruleDbId, target, 'deploy');
     return await deployer.deploy(target, build.image).catch((err: unknown): RuleDeployResult => {
       this.logger.error(`Deploying ${target.ruleId}@${target.version} failed: ${(err as Error).message}`);
       return { ok: false, error: (err as Error).message };
@@ -187,40 +181,59 @@ export class RulePipelineBuildsService {
   }
 
   async runRule(ruleDbId: number, user: AuthenticatedUser): Promise<RuleRunResult> {
-    return await this.run(ruleDbId, user, 'rule', async (deployer, target, msgId) => await deployer.runRule(target, msgId));
+    return await this.run(ruleDbId, user, 'rule', async (env, target) => await new RuleRunner(env).runRule(target, env.msgId));
   }
 
   async runEndToEnd(ruleDbId: number, user: AuthenticatedUser): Promise<RuleRunResult> {
-    return await this.run(ruleDbId, user, 'e2e', async (deployer, target) => await deployer.endToEnd(target));
+    return await this.run(ruleDbId, user, 'e2e', async (env, target) => await new RuleRunner(env).endToEnd(target));
+  }
+
+  async stopTestEnv(ruleDbId: number, user: AuthenticatedUser): Promise<{ stopped: boolean }> {
+    this.assertEnabled();
+    const rule = await this.rulesService.getRuleById(ruleDbId, user);
+    const [name] = ruleConfigIdOf(ruleDbId, rule.rule_config_id);
+    return { stopped: await this.testEnvs.stopRule({ ruleId: name.toLowerCase(), tenantId: user.tenantId }) };
   }
 
   private async run(
     ruleDbId: number,
     user: AuthenticatedUser,
     kind: RuleRunResult['kind'],
-    work: (deployer: RuleDeployer, target: RuleTarget, msgId?: string) => Promise<RuleRunResult>,
+    work: (env: TestEnv, target: RuleTarget) => Promise<RuleRunResult>,
   ): Promise<RuleRunResult> {
-    const deployer = this.requireDeployer();
+    this.assertEnabled();
     const target = await this.target(ruleDbId, user);
     const key = this.runKey(ruleDbId, user);
-    const message = `${key}:${target.txtp}`;
     const ranAt = new Date();
-    const result = await work(deployer, target, this.messages.get(message)).catch(
-      (err: unknown): RuleRunResult => ({
-        kind,
-        ok: false,
-        ranAt: ranAt.toISOString(),
-        tookMs: Date.now() - ranAt.getTime(),
-        error: (err as Error).message,
-      }),
-    );
-    if (result.msgId) {
-      this.messages.set(message, result.msgId);
-    } else {
-      this.messages.delete(message);
+    let env: TestEnv | undefined;
+    let result: RuleRunResult;
+    try {
+      const build = await this.passedBuild(ruleDbId, target, 'run');
+      env = await this.testEnvs.acquire(target, pinnedImage(build.image), user.userId);
+      result = await work(env, target);
+    } catch (err) {
+      result = { kind, ok: false, ranAt: ranAt.toISOString(), tookMs: Date.now() - ranAt.getTime(), error: (err as Error).message };
     }
+    if (env) env.msgId = result.msgId;
     this.runs.set(key, { ...this.runs.get(key), [kind]: result });
     return result;
+  }
+
+  private async passedBuild(
+    ruleDbId: number,
+    target: RuleTarget,
+    action: string,
+  ): Promise<RuleBuildView & { image: { ref: string; digest: string } }> {
+    const build = await this.latest(ruleDbId);
+    if (build?.status !== 'passed' || !build.image?.digest) {
+      throw new BadRequestException(`There is no passed build with a pushed image to ${action}; run Build & Test first.`);
+    }
+    if (build.ruleId !== target.ruleId || build.version !== target.version) {
+      throw new BadRequestException(
+        `The last build is of ${build.ruleId}@${build.version}; run Build & Test for ${target.ruleId}@${target.version} first.`,
+      );
+    }
+    return build as RuleBuildView & { image: { ref: string; digest: string } };
   }
 
   private requireDeployer(): RuleDeployer {

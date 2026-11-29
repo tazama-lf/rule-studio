@@ -153,7 +153,7 @@ const RulePipeline = (props: IRulePipeline) => {
     return (
         <Section
             header={'Build & Test'}
-            subHeader={"Runs this rule's unit tests in a build container, packages it and pushes its image to the registry. Deploy that image to Tazama below to run the rule."}
+            subHeader={"Runs this rule's unit tests in a build container, packages it and pushes its image to the registry. Run that image in a test Tazama below, or deploy it to Tazama."}
         >
             <Box width={'100%'}>
                 <Box display={'flex'} justifyContent={'space-between'} alignItems={'center'} flexWrap={'wrap'} gap={2}>

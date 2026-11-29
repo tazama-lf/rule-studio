@@ -334,6 +334,12 @@ export function registryAuth(image: ImageProfile): { username: string; password:
   return { username, password: password ?? '', serveraddress: isDockerHub(registry) ? 'https://index.docker.io/v1/' : registry };
 }
 
+export async function pullImage(image: ImageProfile, ref: string): Promise<void> {
+  const { dockerode } = (await getContainerRuntimeClient()).container;
+  const stream = await dockerode.pull(ref, { authconfig: registryAuth(image) ?? {} });
+  await followDockerStream(dockerode.modem, stream, `docker pull ${ref}`);
+}
+
 function emptySummary(): UnitTestSummary {
   return { total: 0, passed: 0, failed: 0, success: false, coverageThresholdMet: false };
 }

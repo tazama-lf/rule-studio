@@ -1,11 +1,12 @@
 import CloudUploadIcon from '@mui/icons-material/CloudUpload';
 import PlayArrowIcon from '@mui/icons-material/PlayArrow';
+import StopIcon from '@mui/icons-material/Stop';
 import SwapHorizIcon from '@mui/icons-material/SwapHoriz';
 import { Alert, Box, Chip } from "@mui/material";
 import toast from "react-hot-toast";
 import Button from "../../../../components/Button";
 import { Text } from "../../../../components/Text";
-import { useDeployRuleMutation, useGetRuleDeploymentQuery, useRunDeployedRuleMutation, useRunEndToEndMutation, type RuleBuild, type RuleDeployment, type RuleResult, type RuleRun } from "../../../../redux/Api/RulePipeline";
+import { useDeployRuleMutation, useGetRuleDeploymentQuery, useRunEndToEndMutation, useRunRuleMutation, useStopTestEnvMutation, type RuleBuild, type RuleDeployment, type RuleResult, type RuleRun, type RuleTestEnv } from "../../../../redux/Api/RulePipeline";
 import { describeResult, formatDuration } from "./useRulePipelineController";
 
 interface IDeployedRule {
@@ -40,13 +41,30 @@ const detailsOf = (deployment: RuleDeployment): string => [
     deployment.restarts ? `${deployment.restarts} restarts` : '',
 ].filter(Boolean).join(' · ')
 
-const hintOf = (deployment: RuleDeployment, ready: boolean, digest?: string, buildId?: string): string => {
-    if (ready) return 'Run rule sends the latest evaluated transaction straight to this rule and shows its result. Run end to end sends a new pacs.008 and pacs.002 through Tazama and shows the alert.'
-    if (deployment.deployed && deployment.current && deployment.state === 'starting') return 'The rule is starting. It counts as deployed once it has connected to NATS.'
-    if (deployment.deployed && deployment.current) return `The rule container is ${deployment.state ?? 'not running'}. Redeploy it or check its logs.`
-    if (!digest) return 'Build & Test has to pass before its image can be deployed.'
-    return `Deploy the image of build #${buildId ?? ''} to run this rule in Tazama.`
+const TEST_ENV_STATE: Record<RuleTestEnv['state'], { label: string; color: ChipColor }> = {
+    starting: { label: 'Starting', color: 'info' },
+    running: { label: 'Running', color: 'success' },
 }
+
+const timeOf = (iso: string): string => new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+
+const hintOf = (digest: string | undefined, testEnv: RuleTestEnv | undefined, starting: boolean): string => {
+    if (!digest) return 'Build & Test has to pass before the rule can run.'
+    if (starting) return 'Starting a test Tazama with only this rule in it. The first run takes up to a minute.'
+    const runs = 'Run rule sends the latest evaluated transaction straight to this rule. Run end to end sends a new pacs.008 and pacs.002 through TMS and shows the alert.'
+    if (testEnv) return `${runs} Both use this rule's test Tazama, which stops on its own at ${timeOf(testEnv.expiresAt)} or when a new build passes.`
+    return `${runs} Both run in a test Tazama with only this rule in it, and send nothing to the shared Tazama.`
+}
+
+const TestEnvironment = ({ testEnv }: { testEnv: RuleTestEnv }) => (
+    <Box display={'flex'} alignItems={'center'} flexWrap={'wrap'} gap={1.5} mt={1.5}>
+        <Text size={'sub'} weight={600} color="black">Test environment</Text>
+        <Chip size="small" label={TEST_ENV_STATE[testEnv.state].label} color={TEST_ENV_STATE[testEnv.state].color} />
+        <Text size={'sub'} color="text.ternary">
+            since {timeOf(testEnv.startedAt)}{testEnv.state === 'running' ? ` · stops at ${timeOf(testEnv.expiresAt)}` : ''}
+        </Text>
+    </Box>
+)
 
 const EVALUATION_STATUS: Record<string, { label: string; color: ChipColor }> = {
     ALRT: { label: 'Alert', color: 'error' },
@@ -119,16 +137,18 @@ const EvaluationResult = ({ run }: { run: RuleRun }) => {
 const DeployedRule = ({ ruleId, build, canRun }: IDeployedRule) => {
     const { data: deployment } = useGetRuleDeploymentQuery(ruleId as number, { skip: !ruleId, refetchOnMountOrArgChange: true })
     const [deployRule, { isLoading: deploying, data: deployed }] = useDeployRuleMutation()
-    const [runRule, { isLoading: runningRule }] = useRunDeployedRuleMutation()
+    const [runRule, { isLoading: runningRule }] = useRunRuleMutation()
     const [runEndToEnd, { isLoading: runningEndToEnd }] = useRunEndToEndMutation()
+    const [stopTestEnv, { isLoading: stopping }] = useStopTestEnvMutation()
 
-    if (!ruleId || !deployment?.enabled) return null
+    if (!ruleId || !deployment) return null
     const state = stateOf(deployment)
-    const ready = deployment.state === 'deployed' && Boolean(deployment.current)
-    const busy = deploying || runningRule || runningEndToEnd
+    const busy = deploying || runningRule || runningEndToEnd || stopping
     const digest = build?.status === 'passed' ? build.image?.digest : undefined
-    const upToDate = ready && Boolean(digest && deployment.image?.endsWith(digest))
+    const upToDate = deployment.state === 'deployed' && Boolean(deployment.current && digest && deployment.image?.endsWith(digest))
     const { rule, e2e } = deployment.runs ?? {}
+    const { testEnv } = deployment
+    const starting = (runningRule || runningEndToEnd) && testEnv?.state !== 'running'
 
     const handleDeploy = () => {
         void deployRule(ruleId).unwrap()
@@ -137,6 +157,12 @@ const DeployedRule = ({ ruleId, build, canRun }: IDeployedRule) => {
                 else toast.error('Deployment failed')
             })
             .catch((err: unknown) => toast.error(errorOf(err, 'The deployment could not start')))
+    }
+
+    const handleStop = () => {
+        void stopTestEnv(ruleId).unwrap()
+            .then(() => toast.success('Test environment stopped'))
+            .catch((err: unknown) => toast.error(errorOf(err, 'The test environment could not be stopped')))
     }
 
     const report = (run: RuleRun) => {
@@ -149,26 +175,29 @@ const DeployedRule = ({ ruleId, build, canRun }: IDeployedRule) => {
             <Box display={'flex'} justifyContent={'space-between'} alignItems={'center'} flexWrap={'wrap'} gap={1} mb={1}>
                 <Box display={'flex'} alignItems={'center'} gap={1.5}>
                     <Text size={'main'} color="black">Deploy & Run</Text>
-                    <Chip size="small" label={state.label} color={state.color} />
+                    {deployment.enabled && <Chip size="small" label={state.label} color={state.color} />}
                 </Box>
                 {deployment.deployed && <Text size={'sub'} color="text.ternary">{detailsOf(deployment)}</Text>}
             </Box>
             {deployment.deployed && deployment.image && <Mono>{deployment.image}</Mono>}
+            {testEnv && <TestEnvironment testEnv={testEnv} />}
 
             {canRun &&
                 <>
                     <Box display={'flex'} flexWrap={'wrap'} alignItems={'center'} gap={2} mt={2}>
-                        <Button
-                            height="40px"
-                            width="200px"
-                            type="secondary"
-                            size="md"
-                            text={upToDate ? "Redeploy" : "Deploy to Tazama"}
-                            Icon={CloudUploadIcon}
-                            loading={deploying}
-                            disabled={busy || !digest}
-                            onClick={handleDeploy}
-                        />
+                        {deployment.enabled &&
+                            <Button
+                                height="40px"
+                                width="200px"
+                                type="secondary"
+                                size="md"
+                                text={upToDate ? "Redeploy" : "Deploy to Tazama"}
+                                Icon={CloudUploadIcon}
+                                loading={deploying}
+                                disabled={busy || !digest}
+                                onClick={handleDeploy}
+                            />
+                        }
                         <Button
                             height="40px"
                             width="150px"
@@ -177,7 +206,7 @@ const DeployedRule = ({ ruleId, build, canRun }: IDeployedRule) => {
                             text="Run rule"
                             Icon={PlayArrowIcon}
                             loading={runningRule}
-                            disabled={busy || !ready}
+                            disabled={busy || !digest}
                             onClick={() => { void runRule(ruleId).unwrap().then(report).catch((err: unknown) => toast.error(errorOf(err, 'The rule run could not start'))) }}
                         />
                         <Button
@@ -188,11 +217,24 @@ const DeployedRule = ({ ruleId, build, canRun }: IDeployedRule) => {
                             text="Run end to end"
                             Icon={SwapHorizIcon}
                             loading={runningEndToEnd}
-                            disabled={busy || !ready}
+                            disabled={busy || !digest}
                             onClick={() => { void runEndToEnd(ruleId).unwrap().then(report).catch((err: unknown) => toast.error(errorOf(err, 'The end-to-end run could not start'))) }}
                         />
+                        {testEnv &&
+                            <Button
+                                height="40px"
+                                width="230px"
+                                type="secondary"
+                                size="md"
+                                text="Stop test environment"
+                                Icon={StopIcon}
+                                loading={stopping}
+                                disabled={busy}
+                                onClick={handleStop}
+                            />
+                        }
                     </Box>
-                    <Text size={'sub'} color="text.ternary" sx={{ mt: 1 }}>{hintOf(deployment, ready, digest, build?.buildId)}</Text>
+                    <Text size={'sub'} color="text.ternary" sx={{ mt: 1 }}>{hintOf(digest, testEnv, starting)}</Text>
                 </>
             }
             {deployed?.ok === false && <Alert severity="error" sx={{ mt: 2 }}>Deployment failed: {deployed.error}</Alert>}

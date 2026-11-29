@@ -50,8 +50,6 @@ describe('loadArtifactProfile', () => {
       RULE_DEPLOY_ENV_FILE: '/data/rule-deploy.env',
       ADMIN_SERVICE_URL: 'http://admin:3100/',
       TAZAMA_AUTH_URL: 'http://auth:3020/v1/auth',
-      TAZAMA_TMS_URL: 'http://tms:3000',
-      TAZAMA_NATS_UTILS_URL: 'http://nats-utilities:4000/',
       TAZAMA_API_USERNAME: 'api@tazama.org',
       TAZAMA_API_PASSWORD: 'secret',
     };
@@ -61,13 +59,40 @@ describe('loadArtifactProfile', () => {
       envFile: '/data/rule-deploy.env',
       adminUrl: 'http://admin:3100',
       authUrl: 'http://auth:3020/v1/auth',
-      tmsUrl: 'http://tms:3000',
-      natsUtilsUrl: 'http://nats-utilities:4000',
       username: 'api@tazama.org',
       password: 'secret',
     });
-    expect(() => loadArtifactProfile({ ...env, TAZAMA_TMS_URL: undefined })).toThrow('TAZAMA_TMS_URL is required when RULE_DEPLOY_NETWORK is set');
+    expect(() => loadArtifactProfile({ ...env, TAZAMA_AUTH_URL: undefined })).toThrow('TAZAMA_AUTH_URL is required when RULE_DEPLOY_NETWORK is set');
     expect(loadArtifactProfile({ ...env, RULE_DEPLOY_NETWORK: ' ' }).deploy).toBeUndefined();
+  });
+
+  it('starts test environments from the Tazama images of one release, for a limited time', () => {
+    expect(loadArtifactProfile({}).testEnv).toEqual({
+      images: {
+        postgres: 'postgres:18',
+        nats: 'nats:2',
+        valkey: 'valkey/valkey:7.2.5',
+        natsUtilities: 'tazamaorg/nats-utilities:rc',
+        tms: 'tazamaorg/tms-service:rc',
+        eventDirector: 'tazamaorg/event-director:rc',
+        eventFlow: 'tazamaorg/event-flow:rc',
+        typologyProcessor: 'tazamaorg/typology-processor:rc',
+        eventAdjudicator: 'tazamaorg/event-adjudicator:rc',
+      },
+      idleMs: 15 * 60_000,
+      maxLifetimeMs: 60 * 60_000,
+      limit: 2,
+    });
+    const custom = loadArtifactProfile({
+      TAZAMA_IMAGE_NAMESPACE: 'localhost:5055/tazamaorg/',
+      TAZAMA_IMAGE_TAG: '4.0.0',
+      NATS_UTILITIES_IMAGE: 'nats-utilities:local',
+      RULE_TEST_ENV_IDLE_MINUTES: '5',
+      RULE_TEST_ENV_MAX_MINUTES: '20',
+      RULE_TEST_ENV_LIMIT: '4',
+    }).testEnv;
+    expect(custom).toMatchObject({ idleMs: 5 * 60_000, maxLifetimeMs: 20 * 60_000, limit: 4 });
+    expect(custom.images).toMatchObject({ tms: 'localhost:5055/tazamaorg/tms-service:4.0.0', natsUtilities: 'nats-utilities:local' });
   });
 
   it('pulls both base images from a mirror when one is set', () => {

@@ -68,3 +68,9 @@ export async function loadSqlMigrations(log: (message: string) => void): Promise
   const localDir = process.env.TAZAMA_SQL_DIR;
   return localDir ? readLocalSql(localDir, log) : await fetchGithubSql(log);
 }
+
+export async function loadCoreSchema(): Promise<string> {
+  const localDir = process.env.TAZAMA_SQL_DIR;
+  if (localDir) return readFileSync(join(localDir, 'base', '00-CREATE.sql'), 'utf8');
+  return await fetchText(`https://raw.githubusercontent.com/${GITHUB_REPO}/${REPO_BRANCH}/core/postgres/migration/base/00-CREATE.sql`);
+}

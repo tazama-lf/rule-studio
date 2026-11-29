@@ -5,9 +5,13 @@ const mockStatus = jest.fn<(target: unknown) => Promise<unknown>>();
 const mockDeploy = jest.fn<(target: unknown, image: unknown) => Promise<unknown>>();
 const mockRunRule = jest.fn<(target: unknown, msgId?: string) => Promise<unknown>>();
 const mockEndToEnd = jest.fn<(target: unknown) => Promise<unknown>>();
-const deployerMock = () => ({ status: mockStatus, deploy: mockDeploy, runRule: mockRunRule, endToEnd: mockEndToEnd });
+const deployerMock = () => ({ status: mockStatus, deploy: mockDeploy });
 jest.mock('../../src/services/rule-pipeline/rule-deployment', () => ({
+  ...jest.requireActual<object>('../../src/services/rule-pipeline/rule-deployment'),
   RuleDeployer: jest.fn().mockImplementation(() => deployerMock()),
+}));
+jest.mock('../../src/services/rule-pipeline/rule-runs', () => ({
+  RuleRunner: jest.fn().mockImplementation(() => ({ runRule: mockRunRule, endToEnd: mockEndToEnd })),
 }));
 
 import type { FeatureFlagsService } from '../../src/common/feature-flags/feature-flags.service';
@@ -17,6 +21,8 @@ import { loadArtifactProfile } from '../../src/services/rule-pipeline/artifact-p
 import { RuleDeployer } from '../../src/services/rule-pipeline/rule-deployment';
 import { RulePipelineBuildsService } from '../../src/services/rule-pipeline/rule-pipeline-builds.service';
 import type { RuleBuildJobResult } from '../../src/services/rule-pipeline/rule-pipeline.types';
+import { RuleRunner } from '../../src/services/rule-pipeline/rule-runs';
+import type { RuleTestEnvs, TestEnv } from '../../src/services/rule-pipeline/rule-test-env';
 
 const b64 = (s: string): string => Buffer.from(s).toString('base64');
 const user = { userId: 'u1', tenantId: 'DEFAULT', actorEmail: 'trs-editor@tazama.org' } as unknown as AuthenticatedUser;
@@ -31,8 +37,6 @@ const deployEnv = {
   RULE_DEPLOY_NETWORK: 'tazama-core_default',
   ADMIN_SERVICE_URL: 'http://admin:3100',
   TAZAMA_AUTH_URL: 'http://auth:3020/v1/auth',
-  TAZAMA_TMS_URL: 'http://tms:3000',
-  TAZAMA_NATS_UTILS_URL: 'http://nats-utilities:4000',
   TAZAMA_API_USERNAME: 'api@tazama.org',
   TAZAMA_API_PASSWORD: 'secret',
 };
@@ -84,15 +88,29 @@ const result = (over: Partial<RuleBuildJobResult['build']> = {}): RuleBuildJobRe
 
 const baseEnv = { IMAGE_REGISTRY: 'localhost:5000', IMAGE_NAMESPACE: 'tazama', RULE_GIT_KIND: 'gitea', RULE_GIT_API_URL: 'http://gitea:3000', RULE_GIT_TOKEN: 'secret' };
 
-function service(enabled = true, env: NodeJS.ProcessEnv = baseEnv) {
+const testEnv = (): TestEnv => ({ tmsUrl: 'http://host:32001', natsUtilsUrl: 'http://host:32002', evaluation: jest.fn<TestEnv['evaluation']>() });
+let env: TestEnv;
+const testEnvs = {
+  acquire: jest.fn<RuleTestEnvs['acquire']>(),
+  status: jest.fn<RuleTestEnvs['status']>(),
+  stopRule: jest.fn<RuleTestEnvs['stopRule']>(),
+};
+const pinned = 'localhost:5000/tazama/rule-amount102@sha256:man';
+
+function service(enabled = true, profileEnv: NodeJS.ProcessEnv = baseEnv) {
   const features = { isRulePipelineEnabled: () => enabled } as unknown as FeatureFlagsService;
-  return new RulePipelineBuildsService(queue as never, loadArtifactProfile(env), rules, features);
+  return new RulePipelineBuildsService(queue as never, loadArtifactProfile(profileEnv), rules, features, testEnvs as unknown as RuleTestEnvs);
 }
 
 describe('RulePipelineBuildsService', () => {
   beforeEach(() => {
     jobs = [];
+    jest.clearAllMocks();
     (RuleDeployer as unknown as jest.Mock).mockImplementation(() => deployerMock());
+    (RuleRunner as unknown as jest.Mock).mockImplementation(() => ({ runRule: mockRunRule, endToEnd: mockEndToEnd }));
+    env = testEnv();
+    testEnvs.acquire.mockImplementation(async () => env);
+    testEnvs.status.mockReturnValue(undefined);
     queue.add.mockImplementation(async (_name, data) => job({ data }));
     queue.getJob.mockImplementation(async (id) => jobs.find((j) => j.id === id));
     queue.getJobs.mockImplementation(async () => jobs);
@@ -198,13 +216,24 @@ describe('RulePipelineBuildsService', () => {
     await expect(service().latest(52)).resolves.toBeUndefined();
   });
 
-  it('shows whether the rule is deployed, with the latest run of each kind', async () => {
-    await expect(service().deployment(50, user)).resolves.toEqual({ enabled: false, deployed: false });
+  it('shows whether the rule is deployed, its test environment, and the latest run of each kind', async () => {
+    await expect(service().deployment(50, user)).resolves.toEqual({ enabled: false, deployed: false, runs: {} });
 
+    const running = { state: 'running' as const, image: pinned, startedAt: 'a', expiresAt: 'b' };
+    testEnvs.status.mockReturnValue(running);
     mockStatus.mockResolvedValue({ enabled: true, deployed: true, running: true, current: true, container: 'trs-default-rule-amount102' });
     const s = service(true, { ...baseEnv, ...deployEnv });
-    await expect(s.deployment(50, user)).resolves.toEqual({ enabled: true, deployed: true, running: true, current: true, container: 'trs-default-rule-amount102', runs: {} });
+    await expect(s.deployment(50, user)).resolves.toEqual({
+      enabled: true,
+      deployed: true,
+      running: true,
+      current: true,
+      container: 'trs-default-rule-amount102',
+      runs: {},
+      testEnv: running,
+    });
     expect(mockStatus).toHaveBeenCalledWith({ ruleId: 'amount102', version: '1.0.0', tenantId: 'DEFAULT' });
+    expect(testEnvs.status).toHaveBeenCalledWith({ ruleId: 'amount102', version: '1.0.0', tenantId: 'DEFAULT' });
   });
 
   it('deploys the image of the latest passed build with the rule config', async () => {
@@ -241,14 +270,16 @@ describe('RulePipelineBuildsService', () => {
     expect(mockDeploy).not.toHaveBeenCalled();
   });
 
-  it('runs the rule on the latest evaluated transaction and keeps the latest result of each kind', async () => {
-    const s = service(true, { ...baseEnv, ...deployEnv });
+  it("runs the latest passed build in the rule's test environment and keeps the latest result of each kind", async () => {
+    const s = service();
     const evaluation = { status: 'NALT', tadpResult: { typologyResult: [] } };
+    job({ state: 'completed', returnvalue: result() });
     mockRunRule.mockImplementation(async (_t, msgId) => ({ kind: 'rule', ok: true, msgId: msgId ?? 'sample', ranAt: 't', tookMs: 20, result: { subRuleRef: '.x01' } }));
     mockEndToEnd.mockResolvedValue({ kind: 'e2e', ok: true, msgId: 'e2e-1', ranAt: 't', tookMs: 1200, result: { subRuleRef: '.x01' }, evaluation });
-    mockStatus.mockResolvedValue({ enabled: true, deployed: true });
 
     await expect(s.runRule(50, user)).resolves.toMatchObject({ ok: true, msgId: 'sample', result: { subRuleRef: '.x01' } });
+    expect(testEnvs.acquire).toHaveBeenCalledWith(target, pinned, 'u1');
+    expect(RuleRunner).toHaveBeenCalledWith(env);
     expect(mockRunRule).toHaveBeenLastCalledWith(target, undefined);
     await s.runRule(50, user);
     expect(mockRunRule).toHaveBeenLastCalledWith(target, 'sample');
@@ -258,12 +289,17 @@ describe('RulePipelineBuildsService', () => {
     await s.runRule(50, user);
     expect(mockRunRule).toHaveBeenLastCalledWith(target, 'e2e-1');
 
+    env = testEnv();
+    await s.runRule(50, user);
+    expect(mockRunRule).toHaveBeenLastCalledWith(target, undefined);
+
     const { runs } = await s.deployment(50, user);
-    expect(runs).toEqual({ rule: expect.objectContaining({ kind: 'rule', msgId: 'e2e-1' }), e2e: expect.objectContaining({ kind: 'e2e', evaluation }) });
+    expect(runs).toEqual({ rule: expect.objectContaining({ kind: 'rule', msgId: 'sample' }), e2e: expect.objectContaining({ kind: 'e2e', evaluation }) });
   });
 
   it('reports a run that fails and starts the next rule run from a new transaction', async () => {
-    const s = service(true, { ...baseEnv, ...deployEnv });
+    const s = service();
+    job({ state: 'completed', returnvalue: result() });
     mockEndToEnd.mockResolvedValueOnce({ kind: 'e2e', ok: true, msgId: 'e2e-1', ranAt: 't', tookMs: 1 });
     await s.runEndToEnd(50, user);
     mockRunRule.mockRejectedValueOnce(new Error('Tazama has not evaluated a message with id e2e-1'));
@@ -274,10 +310,26 @@ describe('RulePipelineBuildsService', () => {
     expect(mockRunRule).toHaveBeenLastCalledWith(target, undefined);
   });
 
-  it('refuses runs when deployment is not configured', async () => {
-    await expect(service().runRule(50, user)).rejects.toThrow(ServiceUnavailableException);
-    await expect(service().runEndToEnd(50, user)).rejects.toThrow(ServiceUnavailableException);
+  it('runs nothing without a passed, pushed build, and reports a test environment that does not start', async () => {
+    const s = service();
+    await expect(s.runEndToEnd(50, user)).resolves.toMatchObject({ kind: 'e2e', ok: false, error: expect.stringContaining('no passed build with a pushed image to run') });
+    expect(testEnvs.acquire).not.toHaveBeenCalled();
+
+    job({ state: 'completed', returnvalue: result() });
+    testEnvs.acquire.mockRejectedValueOnce(new Error('2 test environments are running (901@4.0.0, 021@4.0.0); one stops by t'));
+    await expect(s.runRule(50, user)).resolves.toMatchObject({ kind: 'rule', ok: false, error: expect.stringContaining('2 test environments are running') });
+    expect(mockRunRule).not.toHaveBeenCalled();
+  });
+
+  it('stops the test environment of a rule, and needs deployment configured only to deploy', async () => {
+    testEnvs.stopRule.mockResolvedValueOnce(true).mockResolvedValueOnce(false);
+    await expect(service().stopTestEnv(50, user)).resolves.toEqual({ stopped: true });
+    await expect(service().stopTestEnv(50, user)).resolves.toEqual({ stopped: false });
+    expect(testEnvs.stopRule).toHaveBeenCalledWith({ ruleId: 'amount102', tenantId: 'DEFAULT' });
+
     await expect(service().deploy(50, user)).rejects.toThrow(ServiceUnavailableException);
+    await expect(service(false).runRule(50, user)).rejects.toThrow(ServiceUnavailableException);
+    await expect(service(false).stopTestEnv(50, user)).rejects.toThrow(ServiceUnavailableException);
   });
 
   it('describes the configuration without credentials', () => {
