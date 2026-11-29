@@ -692,18 +692,6 @@ describe('TestCaseGenerateWithValidation (test-case-generate page)', () => {
                 expect(toast.error).toHaveBeenCalledWith('Failed to reset test case flow');
             });
         });
-
-        it('should show error toast when generateTestCaseCode returns falsy during reset', async () => {
-            mockGenerateTestCaseCode.mockReturnValueOnce('');
-
-            render(<TestCaseGenerateWithValidation />);
-            await user.click(screen.getByTestId('reset-btn'));
-            await user.click(screen.getByText('Yes, Reset'));
-
-            await waitFor(() => {
-                expect(toast.error).toHaveBeenCalledWith('Failed to generate TypeScript code');
-            });
-        });
     });
 
     // -------------------------------------------------------

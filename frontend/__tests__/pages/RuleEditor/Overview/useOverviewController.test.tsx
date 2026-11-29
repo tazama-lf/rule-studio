@@ -9,6 +9,25 @@ const mockSubmit = jest.fn();
 const mockClone = jest.fn();
 const mockCreateRepo = jest.fn();
 const mockGetTxtpVersionsTrigger = jest.fn();
+const mockGetNodes = jest.fn();
+const mockGetGlobalVariables = jest.fn();
+const mockSaveFlow = jest.fn();
+let mockApiNodes: unknown;
+
+jest.mock('../../../../src/redux/Api/Rule-builder', () => ({
+    useLazyGetNodesQuery: () => [mockGetNodes],
+    useLazyGetGlobalVariablesQuery: () => [mockGetGlobalVariables],
+    useSaveFlowMutation: () => [mockSaveFlow],
+}));
+
+jest.mock('../../../../src/utils/Flow/nodeTemplateService', () => ({
+    setApiNodes: (nodes: unknown) => { mockApiNodes = nodes; },
+}));
+
+jest.mock('../../../../src/utils/Flow/defaultFlows', () => ({
+    defaultRuleFlow: (txtp?: string) => ({ txtp, nodes: mockApiNodes }),
+    defaultTestFlow: (globals: unknown) => ({ globals, nodes: mockApiNodes }),
+}));
 
 jest.mock('../../../../src/redux/Api/Config', () => ({
     useGetTypesQuery: jest.fn(() => ({
@@ -140,6 +159,10 @@ describe('useOverviewController', () => {
         mockCreateRepo.mockResolvedValue({
             unwrap: jest.fn().mockResolvedValue({ success: true }),
         } as any);
+
+        mockGetNodes.mockImplementation((category: string) => ({ unwrap: () => Promise.resolve([category]) }));
+        mockGetGlobalVariables.mockReturnValue({ unwrap: () => Promise.resolve({ RuleConfig: { id: '902@4.0.0' } }) });
+        mockSaveFlow.mockReturnValue({ unwrap: () => Promise.resolve({}) });
 
         // Reset API mocks
         const { useGetTypesQuery } = require('../../../../src/redux/Api/Config');
@@ -558,6 +581,47 @@ describe('useOverviewController', () => {
             expect(toast.success).toHaveBeenCalledWith('Rule Successfully Cloned');
             expect(mockEnableNextTab).toHaveBeenCalledTimes(1);
             expect(mockCreateRepo).not.toHaveBeenCalled();
+            expect(mockSaveFlow).not.toHaveBeenCalled();
+        });
+    });
+
+    describe('rule creation saves the default flows', () => {
+        const toast = require('react-hot-toast').default;
+        const data = { txtp: 'pacs.002.001.12' };
+
+        beforeEach(() => {
+            mockSubmit.mockReturnValue({ unwrap: jest.fn().mockResolvedValue({ id: 42 }) });
+        });
+
+        it('generates each flow with its own nodes and saves the rule flow, then the test flow', async () => {
+            const { result } = renderHook(() => useOverviewController({ mode: 'create', data }));
+
+            await act(async () => {
+                await result.current.functions.handleSubmit();
+            });
+
+            expect(mockGetGlobalVariables).toHaveBeenCalledWith('42');
+            expect(mockSaveFlow.mock.calls).toEqual([
+                [{ ruleId: '42', category: 'rule_builder', flowData: { txtp: 'pacs.002.001.12', nodes: ['rule_builder'] } }],
+                [{ ruleId: '42', category: 'test_case_generation', flowData: { globals: { RuleConfig: { id: '902@4.0.0' } }, nodes: ['test_case_generation'] } }],
+            ]);
+            expect(toast.success).toHaveBeenCalledWith('Rule Successfully Created');
+            expect(toast.error).not.toHaveBeenCalled();
+            expect(mockEnableNextTab).toHaveBeenCalledTimes(1);
+        });
+
+        it('keeps the created rule and says so when the default flows are not saved', async () => {
+            mockSaveFlow.mockReturnValue({ unwrap: () => Promise.reject(new Error('admin-service down')) });
+            const { result } = renderHook(() => useOverviewController({ mode: 'create', data }));
+
+            await act(async () => {
+                await result.current.functions.handleSubmit();
+            });
+
+            expect(toast.error).toHaveBeenCalledWith('The rule has no starter code yet; use Reset in the Rule builder and Test cases');
+            expect(toast.success).toHaveBeenCalledWith('Rule Successfully Created');
+            expect(mockEnableNextTab).toHaveBeenCalledTimes(1);
+            expect(result.current.values.createLoading).toBe(false);
         });
     });
 

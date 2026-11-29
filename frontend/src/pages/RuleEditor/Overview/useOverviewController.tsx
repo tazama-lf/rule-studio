@@ -6,11 +6,14 @@ import type { DropdownOption } from "../../../components/DropDown";
 import { useModal } from "../../../contexts/ModalContext";
 import { useTab } from "../../../contexts/TabContext/useTab";
 import { useGetTypesQuery, useLazyGetTxtpVersionsQuery } from "../../../redux/Api/Config";
+import { useLazyGetGlobalVariablesQuery, useLazyGetNodesQuery, useSaveFlowMutation } from "../../../redux/Api/Rule-builder";
 import { useCloneRuleMutation, useCreateRuleMutation } from "../../../redux/Api/Rules";
 import { LocalStorage } from "../../../utils/Common/enums";
 import { toDropdown } from "../../../utils/Common/helpers";
 import { extractData, insertData } from "../../../utils/Common/storage";
 import { ruleTypes } from "../../../utils/Constants/data";
+import { defaultRuleFlow, defaultTestFlow, type RuleGlobals } from "../../../utils/Flow/defaultFlows";
+import { setApiNodes } from "../../../utils/Flow/nodeTemplateService";
 import { createRuleSchema } from "../../../validation/schemas";
 import RuleConfig from "../Modals/RuleConfig";
 import ViewNetworkMap from "../Modals/ViewNetworkMap";
@@ -45,6 +48,10 @@ const useOverviewController = (props: IOverviewProps) => {
     const [submit, { isLoading: createLoading }] = useCreateRuleMutation()
     const [clone] = useCloneRuleMutation()
     const [getVersions] = useLazyGetTxtpVersionsQuery()
+    const [getNodes] = useLazyGetNodesQuery()
+    const [getGlobalVariables] = useLazyGetGlobalVariablesQuery()
+    const [saveFlow] = useSaveFlowMutation()
+    const [savingDefaultFlows, setSavingDefaultFlows] = useState(false)
 
     const { open } = useModal()
     const user = extractData('user') || {}
@@ -91,6 +98,18 @@ const useOverviewController = (props: IOverviewProps) => {
         resolver: shouldValidate ? yupResolver(createRuleSchema) : undefined,
     })
 
+    const saveDefaultFlows = async (ruleId: string, txtp?: string) => {
+        const [ruleNodes, testNodes, globals] = await Promise.all([
+            getNodes('rule_builder').unwrap(),
+            getNodes('test_case_generation').unwrap(),
+            getGlobalVariables(ruleId).unwrap(),
+        ])
+        setApiNodes(ruleNodes as unknown[])
+        await saveFlow({ ruleId, flowData: defaultRuleFlow(txtp), category: 'rule_builder' }).unwrap()
+        setApiNodes(testNodes as unknown[])
+        await saveFlow({ ruleId, flowData: defaultTestFlow(globals as RuleGlobals), category: 'test_case_generation' }).unwrap()
+    }
+
     const onSubmit = async (values: RuleFormValues) => {
         const payload = {
             ruleName: values?.rule_name,
@@ -114,6 +133,13 @@ const useOverviewController = (props: IOverviewProps) => {
                     : await submit(payload).unwrap()
 
             insertData(res, 'trs_rule', LocalStorage, true)
+
+            if (mode !== 'clone') {
+                setSavingDefaultFlows(true)
+                await saveDefaultFlows(String(res.id), payload.txtp)
+                    .catch(() => toast.error('The rule has no starter code yet; use Reset in the Rule builder and Test cases'))
+                    .finally(() => setSavingDefaultFlows(false))
+            }
 
             toast.success(
                 mode === 'clone'
@@ -209,7 +235,7 @@ const useOverviewController = (props: IOverviewProps) => {
             errors,
             isLoading,
             rule_config_id: getValues('rule_config_id'),
-            createLoading,
+            createLoading: createLoading || savingDefaultFlows,
             transactions: (types as { transaction_type: string; endpoint_path: string }[] | undefined)
                 ?.reduce((acc: { label: string; value: string }[], item) => {
                     if (!acc.some(t => t.value === item.transaction_type)) {

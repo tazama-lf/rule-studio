@@ -64,6 +64,7 @@ export const ruleBuilderApi = createApi({
 
 export const {
     useGetNodesQuery,
+    useLazyGetNodesQuery,
     useGetFlowQuery,
     useSaveFlowMutation,
     useGetGlobalVariablesQuery,
