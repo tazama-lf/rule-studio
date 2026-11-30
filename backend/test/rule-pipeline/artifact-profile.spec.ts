@@ -43,7 +43,7 @@ describe('loadArtifactProfile', () => {
     expect(loadArtifactProfile({ DOCKER_PUBLISH: 'false' }).image).toMatchObject({ registry: 'docker.io', namespace: 'tazamaorg' });
   });
 
-  it('starts test environments from the Tazama images of one release, for a limited time', () => {
+  it('starts test environments from the Tazama images of one release, a limited number at once', () => {
     expect(loadArtifactProfile({}).testEnv).toEqual({
       images: {
         postgres: 'postgres:18',
@@ -56,19 +56,15 @@ describe('loadArtifactProfile', () => {
         typologyProcessor: 'tazamaorg/typology-processor:rc',
         eventAdjudicator: 'tazamaorg/event-adjudicator:rc',
       },
-      idleMs: 15 * 60_000,
-      maxLifetimeMs: 60 * 60_000,
       limit: 2,
     });
     const custom = loadArtifactProfile({
       TAZAMA_IMAGE_NAMESPACE: 'localhost:5055/tazamaorg/',
       TAZAMA_IMAGE_TAG: '4.0.0',
       NATS_UTILITIES_IMAGE: 'nats-utilities:local',
-      RULE_TEST_ENV_IDLE_MINUTES: '5',
-      RULE_TEST_ENV_MAX_MINUTES: '20',
       RULE_TEST_ENV_LIMIT: '4',
     }).testEnv;
-    expect(custom).toMatchObject({ idleMs: 5 * 60_000, maxLifetimeMs: 20 * 60_000, limit: 4 });
+    expect(custom.limit).toBe(4);
     expect(custom.images).toMatchObject({ tms: 'localhost:5055/tazamaorg/tms-service:4.0.0', natsUtilities: 'nats-utilities:local' });
   });
 

@@ -10,7 +10,6 @@ import {
   type RuleBuildJobResult,
   type RuleBuildProgress,
 } from './rule-pipeline.types';
-import { RuleTestEnvs } from './rule-test-env';
 
 const packageInfo = ({ file, integrity, shasum, size }: RulePackage): Omit<RulePackage, 'tgz'> => ({ file, integrity, shasum, size });
 
@@ -19,10 +18,7 @@ export class RulePipelineProcessor extends WorkerHost {
   private readonly logger = new Logger(RulePipelineProcessor.name);
   private readonly pipeline: RulePipelineService;
 
-  constructor(
-    @Inject(ARTIFACT_PROFILE) profile: ArtifactProfile,
-    private readonly testEnvs: RuleTestEnvs,
-  ) {
+  constructor(@Inject(ARTIFACT_PROFILE) profile: ArtifactProfile) {
     super();
     this.pipeline = new RulePipelineService(profile);
   }
@@ -58,11 +54,6 @@ export class RulePipelineProcessor extends WorkerHost {
       this.logger.error(`Build ${job.id} of rule-${source.ruleId}@${source.version} failed at ${err.stage ?? 'setup'}: ${err.message}`);
       built = err.partial;
       failure = { error: err.message, failedStage: err.stage };
-    }
-    if (!failure && built.tests.success) {
-      await this.testEnvs.stopAllOfRule({ ruleId: source.ruleId, tenantId: source.tenantId ?? 'DEFAULT' }).catch((err: unknown) => {
-        this.logger.warn(`Stopping the test environments of rule-${source.ruleId} failed: ${(err as Error).message}`);
-      });
     }
     const { package: rulePackage, reportHtml, ...build } = built;
     return {

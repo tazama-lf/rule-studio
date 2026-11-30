@@ -5,7 +5,7 @@ import { loadCoreSchema } from '../simulation-studio/ephemeral-env/sql-migration
 import type { ImageProfile, TestEnvImages, TestEnvProfile } from './artifact-profile';
 import { ruleNetworkMap, ruleRef, type RuleTarget, ruleTypology, within } from './rule-target';
 import { pullImage } from './rule-pipeline.service';
-import type { RuleAlert, RuleTestEnvStatus } from './rule-pipeline.types';
+import type { RuleAlert } from './rule-pipeline.types';
 import type { TazamaEndpoints } from './rule-runs';
 
 export const TEST_ENV_LABEL = 'tazama.trs.test-env';
@@ -17,24 +17,6 @@ const CONNECTED = /Connected to nats/;
 const SWEEP_MS = 60_000;
 const PULL_TIMEOUT_MS = 5 * 60_000;
 
-export interface TestEnv extends TazamaEndpoints {
-  msgId?: string;
-}
-
-interface Env {
-  id: string;
-  key: string;
-  ruleKey: string;
-  owner: string;
-  rule: string;
-  image: string;
-  seed: string;
-  startedAt: number;
-  usedAt: number;
-  ready: Promise<TestEnv>;
-  running?: TestEnv;
-}
-
 interface ServiceSpec {
   alias: string;
   image: string;
@@ -43,10 +25,6 @@ interface ServiceSpec {
   environment: Record<string, string>;
 }
 
-type RuleKey = Pick<RuleTarget, 'ruleId' | 'tenantId'>;
-
-const ruleKeyOf = (target: RuleKey): string => `${target.tenantId}:${target.ruleId}`;
-const keyOf = (target: RuleKey, owner: string): string => `${ruleKeyOf(target)}:${owner}`;
 const networkOf = (id: string): string => `trs-test-${id}`;
 
 const NATS_CLIENT = {
@@ -234,7 +212,7 @@ async function evaluationOf(postgres: StartedTestContainer, msgId: string): Prom
 
 export class RuleTestEnvs implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(RuleTestEnvs.name);
-  private readonly envs = new Map<string, Env>();
+  private readonly running = new Map<string, string>();
   private sweeper?: NodeJS.Timeout;
 
   constructor(
@@ -254,74 +232,29 @@ export class RuleTestEnvs implements OnModuleInit, OnModuleDestroy {
 
   async onModuleDestroy(): Promise<void> {
     clearInterval(this.sweeper);
-    await this.stopAll([...this.envs.values()]);
-  }
-
-  async acquire(target: RuleTarget, image: string, owner: string): Promise<TestEnv> {
-    const key = keyOf(target, owner);
-    const seed = seedSql(target);
-    const current = this.envs.get(key);
-    if (current?.image === image && current.seed === seed && Date.now() < this.expiresAt(current)) {
-      current.usedAt = Date.now();
-      return await current.ready;
-    }
-    const replaced = [...this.envs.values()].filter((env) => env.owner === owner);
-    const others = [...this.envs.values()].filter((env) => !replaced.includes(env));
-    if (others.length >= this.profile.limit) {
-      const free = new Date(Math.min(...others.map((env) => this.expiresAt(env)))).toISOString();
-      throw new Error(`${others.length} test environments are running (${others.map((env) => env.rule).join(', ')}); one stops by ${free}`);
-    }
-    replaced.forEach((env) => this.envs.delete(env.key));
-    const id = randomUUID().slice(0, 8);
-    const own = (): Env | undefined => (this.envs.get(key)?.id === id ? this.envs.get(key) : undefined);
-    const ready = Promise.all(
-      replaced.map(async (old) => {
-        await this.stop(old);
+    await Promise.all(
+      [...this.running.keys()].map(async (id) => {
+        await this.release(id);
       }),
-    )
-      .then(async () => await this.start(id, target, image, seed))
-      .then((running) => {
-        const env = own();
-        if (!env) throw new Error('The test environment was stopped before it was ready');
-        Object.assign(env, { running, usedAt: Date.now() });
-        return running;
-      })
-      .catch(async (err: unknown) => {
-        if (own()) this.envs.delete(key);
-        await this.remove(id);
-        throw err;
-      });
-    const now = Date.now();
-    const ruleKey = ruleKeyOf(target);
-    this.envs.set(key, { id, key, ruleKey, owner, rule: ruleRef(target), image, seed, startedAt: now, usedAt: now, ready });
-    return await ready;
+    );
   }
 
-  status(target: RuleKey, owner: string): RuleTestEnvStatus | undefined {
-    const env = this.envs.get(keyOf(target, owner));
-    if (!env) return undefined;
-    return {
-      state: env.running ? 'running' : 'starting',
-      image: env.image,
-      startedAt: new Date(env.startedAt).toISOString(),
-      expiresAt: new Date(this.expiresAt(env)).toISOString(),
-    };
-  }
-
-  async stopRule(target: RuleKey, owner: string): Promise<boolean> {
-    const env = this.envs.get(keyOf(target, owner));
-    if (!env) return false;
-    await this.stop(env);
-    return true;
-  }
-
-  async stopAllOfRule(target: RuleKey): Promise<void> {
-    await this.stopAll([...this.envs.values()].filter((env) => env.ruleKey === ruleKeyOf(target)));
+  async run<T>(target: RuleTarget, image: string, work: (env: TazamaEndpoints) => Promise<T>): Promise<T> {
+    if (this.running.size >= this.profile.limit) {
+      throw new Error(
+        `${this.running.size} test environments are running (${[...this.running.values()].join(', ')}); try again in a minute`,
+      );
+    }
+    const id = randomUUID().slice(0, 8);
+    this.running.set(id, ruleRef(target));
+    try {
+      return await work(await this.start(id, target, image));
+    } finally {
+      void this.release(id);
+    }
   }
 
   async sweep(): Promise<void> {
-    const now = Date.now();
-    await this.stopAll([...this.envs.values()].filter((env) => env.running && now >= this.expiresAt(env)));
     try {
       const { dockerode } = (await getContainerRuntimeClient()).container;
       const filters = { label: [TEST_ENV_LABEL] };
@@ -329,9 +262,10 @@ export class RuleTestEnvs implements OnModuleInit, OnModuleDestroy {
         dockerode.listContainers({ all: true, filters }),
         dockerode.listNetworks({ filters }),
       ]);
-      const known = new Set([...this.envs.values()].map((env) => env.id));
       const orphans = new Set(
-        [...containers, ...networks].map((item) => item.Labels?.[TEST_ENV_LABEL]).filter((id): id is string => !!id && !known.has(id)),
+        [...containers, ...networks]
+          .map((item) => item.Labels?.[TEST_ENV_LABEL])
+          .filter((id): id is string => !!id && !this.running.has(id)),
       );
       await Promise.all(
         [...orphans].map(async (id) => {
@@ -343,23 +277,15 @@ export class RuleTestEnvs implements OnModuleInit, OnModuleDestroy {
     }
   }
 
-  private expiresAt(env: Env): number {
-    return Math.min(env.usedAt + this.profile.idleMs, env.startedAt + this.profile.maxLifetimeMs);
-  }
-
-  private async stopAll(envs: Env[]): Promise<void> {
-    await Promise.all(
-      envs.map(async (env) => {
-        await this.stop(env);
-      }),
-    );
-  }
-
-  private async stop(env: Env): Promise<void> {
-    if (this.envs.get(env.key) === env) this.envs.delete(env.key);
-    this.logger.log(`Stopping test environment ${env.id} of ${env.rule}`);
-    await env.ready.catch(() => undefined);
-    await this.remove(env.id);
+  private async release(id: string): Promise<void> {
+    this.logger.log(`Removing test environment ${id} of ${this.running.get(id) ?? 'a rule'}`);
+    try {
+      await this.remove(id);
+    } catch (err) {
+      this.logger.warn(`Removing test environment ${id} failed: ${(err as Error).message}`);
+    } finally {
+      this.running.delete(id);
+    }
   }
 
   private async remove(id: string): Promise<void> {
@@ -380,7 +306,7 @@ export class RuleTestEnvs implements OnModuleInit, OnModuleDestroy {
       .catch(() => undefined);
   }
 
-  private async start(id: string, target: RuleTarget, ruleImage: string, seed: string): Promise<TestEnv> {
+  private async start(id: string, target: RuleTarget, ruleImage: string): Promise<TazamaEndpoints> {
     const began = Date.now();
     const { images } = this.profile;
     const network = networkOf(id);
@@ -409,7 +335,7 @@ export class RuleTestEnvs implements OnModuleInit, OnModuleDestroy {
           .withEnvironment({ POSTGRES_PASSWORD })
           .withCopyContentToContainer([
             { content: await loadCoreSchema(), target: '/docker-entrypoint-initdb.d/00-CREATE.sql' },
-            { content: seed, target: '/docker-entrypoint-initdb.d/01-SEED.sql' },
+            { content: seedSql(target), target: '/docker-entrypoint-initdb.d/01-SEED.sql' },
           ])
           .withWaitStrategy(Wait.forLogMessage(/database system is ready to accept connections/, 2))
           .start(),

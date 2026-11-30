@@ -1,4 +1,4 @@
-import { Controller, Delete, Get, Header, HttpCode, Param, ParseIntPipe, Post, Res, StreamableFile, UseGuards } from '@nestjs/common';
+import { Controller, Get, Header, HttpCode, Param, ParseIntPipe, Post, Res, StreamableFile, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiParam, ApiProduces, ApiResponse, ApiTags } from '@nestjs/swagger';
 import type { Response } from 'express';
 import { Audit } from '../../decorators/audit.decorator';
@@ -7,7 +7,7 @@ import { User } from '../../decorators/user.decorator';
 import { TazamaAuthGuard } from '../../guards/tazama-auth.guard';
 import type { AuthenticatedUser } from '../auth/auth.types';
 import { RulePipelineBuildsService } from './rule-pipeline-builds.service';
-import type { RuleBuildView, RulePipelineConfigView, RuleRunResult, RuleTestEnvView } from './rule-pipeline.types';
+import type { RuleBuildView, RulePipelineConfigView, RuleRuns } from './rule-pipeline.types';
 
 @ApiTags('Rule Pipeline')
 @ApiBearerAuth('JWT-auth')
@@ -42,54 +42,27 @@ export class RulePipelineController {
     return await this.builds.start(id, user);
   }
 
-  @Get('/rules/:id/test-env')
+  @Get('/rules/:id/runs')
   @RequireAnyClaims(TazamaClaims.EDITOR, TazamaClaims.APPROVER, TazamaClaims.PUBLISHER)
   @ApiParam({ name: 'id', description: 'Numeric rule ID', example: 50, type: 'number' })
-  @ApiOperation({
-    summary: 'Test environment of the rule',
-    description: 'Whether the test environment of the rule runs, and the latest result of each kind of run.',
-  })
-  async testEnv(@Param('id', ParseIntPipe) id: number, @User() user: AuthenticatedUser): Promise<RuleTestEnvView> {
-    return await this.builds.testEnv(id, user);
+  @ApiOperation({ summary: 'Latest run results', description: 'The latest rule and end-to-end results of this user for the rule.' })
+  async runs(@Param('id', ParseIntPipe) id: number, @User() user: AuthenticatedUser): Promise<RuleRuns> {
+    return await this.builds.latestRuns(id, user);
   }
 
-  @Post('/rules/:id/runs/rule')
+  @Post('/rules/:id/runs')
   @HttpCode(200)
   @Audit()
   @RequireAnyClaims(TazamaClaims.EDITOR)
   @ApiParam({ name: 'id', description: 'Numeric rule ID', example: 50, type: 'number' })
   @ApiOperation({
-    summary: 'Run the rule in its test environment',
+    summary: 'Run the rule in a test Tazama',
     description:
-      'Sends the latest transaction the test environment evaluated, with its data cache, straight to the rule and returns its result. ' +
-      'Without one, a sample transaction goes through the test environment first. Starts the environment if it is not running.',
+      'Starts a test Tazama with only this rule, sends a new pacs.008 and pacs.002 through its TMS, replays the evaluated transaction ' +
+      'straight to the rule, and returns both results. The test Tazama is removed right after.',
   })
-  async runRule(@Param('id', ParseIntPipe) id: number, @User() user: AuthenticatedUser): Promise<RuleRunResult> {
-    return await this.builds.runRule(id, user);
-  }
-
-  @Post('/rules/:id/runs/end-to-end')
-  @HttpCode(200)
-  @Audit()
-  @RequireAnyClaims(TazamaClaims.EDITOR)
-  @ApiParam({ name: 'id', description: 'Numeric rule ID', example: 50, type: 'number' })
-  @ApiOperation({
-    summary: 'Run a transaction end to end',
-    description:
-      'Sends a new pacs.008 and pacs.002 through the TMS of the test environment and returns the full evaluation, with the result of the rule. ' +
-      'Starts the environment if it is not running.',
-  })
-  async runEndToEnd(@Param('id', ParseIntPipe) id: number, @User() user: AuthenticatedUser): Promise<RuleRunResult> {
-    return await this.builds.runEndToEnd(id, user);
-  }
-
-  @Delete('/rules/:id/test-env')
-  @Audit()
-  @RequireAnyClaims(TazamaClaims.EDITOR)
-  @ApiParam({ name: 'id', description: 'Numeric rule ID', example: 50, type: 'number' })
-  @ApiOperation({ summary: 'Stop the test environment of the rule' })
-  async stopTestEnv(@Param('id', ParseIntPipe) id: number, @User() user: AuthenticatedUser): Promise<{ stopped: boolean }> {
-    return await this.builds.stopTestEnv(id, user);
+  async run(@Param('id', ParseIntPipe) id: number, @User() user: AuthenticatedUser): Promise<RuleRuns> {
+    return await this.builds.run(id, user);
   }
 
   @Get('/rules/:id/builds/latest')

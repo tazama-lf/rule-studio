@@ -1,10 +1,10 @@
 import { BadRequestException, ForbiddenException, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
 import { beforeEach, describe, expect, it, jest } from '@jest/globals';
 
-const mockRunRule = jest.fn<(target: unknown, msgId?: string) => Promise<unknown>>();
-const mockEndToEnd = jest.fn<(target: unknown) => Promise<unknown>>();
+const mockRun = jest.fn<(target: unknown) => Promise<unknown>>();
 jest.mock('../../src/services/rule-pipeline/rule-runs', () => ({
-  RuleRunner: jest.fn().mockImplementation(() => ({ runRule: mockRunRule, endToEnd: mockEndToEnd })),
+  ...jest.requireActual<object>('../../src/services/rule-pipeline/rule-runs'),
+  RuleRunner: jest.fn().mockImplementation(() => ({ run: mockRun })),
 }));
 
 import type { FeatureFlagsService } from '../../src/common/feature-flags/feature-flags.service';
@@ -14,7 +14,8 @@ import { loadArtifactProfile } from '../../src/services/rule-pipeline/artifact-p
 import { RulePipelineBuildsService } from '../../src/services/rule-pipeline/rule-pipeline-builds.service';
 import type { RuleBuildJobResult } from '../../src/services/rule-pipeline/rule-pipeline.types';
 import { RuleRunner } from '../../src/services/rule-pipeline/rule-runs';
-import type { RuleTestEnvs, TestEnv } from '../../src/services/rule-pipeline/rule-test-env';
+import type { TazamaEndpoints } from '../../src/services/rule-pipeline/rule-runs';
+import type { RuleTestEnvs } from '../../src/services/rule-pipeline/rule-test-env';
 
 const b64 = (s: string): string => Buffer.from(s).toString('base64');
 const user = { userId: 'u1', tenantId: 'DEFAULT', actorEmail: 'trs-editor@tazama.org' } as unknown as AuthenticatedUser;
@@ -73,13 +74,8 @@ const result = (over: Partial<RuleBuildJobResult['build']> = {}): RuleBuildJobRe
 
 const baseEnv = { IMAGE_REGISTRY: 'localhost:5000', IMAGE_NAMESPACE: 'tazama', RULE_GIT_KIND: 'gitea', RULE_GIT_API_URL: 'http://gitea:3000', RULE_GIT_TOKEN: 'secret' };
 
-const testEnv = (): TestEnv => ({ tmsUrl: 'http://host:32001', natsUtilsUrl: 'http://host:32002', evaluation: jest.fn<TestEnv['evaluation']>() });
-let env: TestEnv;
-const testEnvs = {
-  acquire: jest.fn<RuleTestEnvs['acquire']>(),
-  status: jest.fn<RuleTestEnvs['status']>(),
-  stopRule: jest.fn<RuleTestEnvs['stopRule']>(),
-};
+const env: TazamaEndpoints = { tmsUrl: 'http://host:32001', natsUtilsUrl: 'http://host:32002', evaluation: jest.fn<TazamaEndpoints['evaluation']>() };
+const testEnvs = { run: jest.fn<(target: unknown, image: string, work: (env: TazamaEndpoints) => Promise<unknown>) => Promise<unknown>>() };
 const pinned = 'localhost:5000/tazama/rule-amount102@sha256:man';
 
 function service(enabled = true, profileEnv: NodeJS.ProcessEnv = baseEnv) {
@@ -91,10 +87,8 @@ describe('RulePipelineBuildsService', () => {
   beforeEach(() => {
     jobs = [];
     jest.clearAllMocks();
-    (RuleRunner as unknown as jest.Mock).mockImplementation(() => ({ runRule: mockRunRule, endToEnd: mockEndToEnd }));
-    env = testEnv();
-    testEnvs.acquire.mockImplementation(async () => env);
-    testEnvs.status.mockReturnValue(undefined);
+    (RuleRunner as unknown as jest.Mock).mockImplementation(() => ({ run: mockRun }));
+    testEnvs.run.mockImplementation(async (_target, _image, work) => await work(env));
     queue.add.mockImplementation(async (_name, data) => job({ data }));
     queue.getJob.mockImplementation(async (id) => jobs.find((j) => j.id === id));
     queue.getJobs.mockImplementation(async () => jobs);
@@ -108,7 +102,8 @@ describe('RulePipelineBuildsService', () => {
     await expect(s.start(50, user)).rejects.toThrow(ServiceUnavailableException);
     await expect(s.get('1', user)).rejects.toThrow(ServiceUnavailableException);
     await expect(s.latest(50, user)).rejects.toThrow(ServiceUnavailableException);
-    await expect(s.testEnv(50, user)).rejects.toThrow(ServiceUnavailableException);
+    await expect(s.latestRuns(50, user)).rejects.toThrow(ServiceUnavailableException);
+    await expect(s.run(50, user)).rejects.toThrow(ServiceUnavailableException);
     expect(queue.add).not.toHaveBeenCalled();
   });
 
@@ -217,89 +212,52 @@ describe('RulePipelineBuildsService', () => {
     await expect(service().latest(52, user)).resolves.toBeUndefined();
   });
 
-  it('shows the test environment of the rule and the latest run of each kind', async () => {
-    await expect(service().testEnv(50, user)).resolves.toEqual({ testEnv: undefined, runs: {} });
-
-    const running = { state: 'running' as const, image: pinned, startedAt: 'a', expiresAt: 'b' };
-    testEnvs.status.mockReturnValue(running);
-    await expect(service().testEnv(50, user)).resolves.toEqual({ testEnv: running, runs: {} });
-    expect(testEnvs.status).toHaveBeenCalledWith({ ruleId: 'amount102', tenantId: 'DEFAULT' }, 'u1');
-  });
-
-  it("runs the latest passed build in the rule's test environment and keeps the latest result of each kind", async () => {
+  it("runs the latest passed build in a test Tazama, returns both results and keeps them for this user only", async () => {
     const s = service();
-    const evaluation = { status: 'NALT', tadpResult: { typologyResult: [] } };
+    const e2e = { kind: 'e2e', ok: true, msgId: 'm1', ranAt: 't', tookMs: 1200, result: { subRuleRef: '.x01' } };
+    const rule = { kind: 'rule', ok: true, msgId: 'm1', ranAt: 't', tookMs: 20, result: { subRuleRef: '.x01' } };
     job({ state: 'completed', returnvalue: result() });
-    mockRunRule.mockImplementation(async (_t, msgId) => ({ kind: 'rule', ok: true, msgId: msgId ?? 'sample', ranAt: 't', tookMs: 20, result: { subRuleRef: '.x01' } }));
-    mockEndToEnd.mockResolvedValue({ kind: 'e2e', ok: true, msgId: 'e2e-1', ranAt: 't', tookMs: 1200, result: { subRuleRef: '.x01' }, evaluation });
+    mockRun.mockResolvedValue({ e2e, rule });
+    await expect(s.latestRuns(50, user)).resolves.toEqual({});
 
-    await expect(s.runRule(50, user)).resolves.toMatchObject({ ok: true, msgId: 'sample', result: { subRuleRef: '.x01' } });
-    expect(testEnvs.acquire).toHaveBeenCalledWith(target, pinned, 'u1');
+    await expect(s.run(50, user)).resolves.toEqual({ e2e, rule });
+    expect(testEnvs.run).toHaveBeenCalledWith(target, pinned, expect.any(Function));
     expect(RuleRunner).toHaveBeenCalledWith(env);
-    expect(mockRunRule).toHaveBeenLastCalledWith(target, undefined);
-    await s.runRule(50, user);
-    expect(mockRunRule).toHaveBeenLastCalledWith(target, 'sample');
-
-    await expect(s.runEndToEnd(50, user)).resolves.toMatchObject({ kind: 'e2e', evaluation });
-    expect(mockEndToEnd).toHaveBeenCalledWith(target);
-    await s.runRule(50, user);
-    expect(mockRunRule).toHaveBeenLastCalledWith(target, 'e2e-1');
-
-    env = testEnv();
-    await s.runRule(50, user);
-    expect(mockRunRule).toHaveBeenLastCalledWith(target, undefined);
-
-    const { runs } = await s.testEnv(50, user);
-    expect(runs).toEqual({ rule: expect.objectContaining({ kind: 'rule', msgId: 'sample' }), e2e: expect.objectContaining({ kind: 'e2e', evaluation }) });
-    await expect(s.testEnv(50, { ...user, userId: 'u2' })).resolves.toEqual({ testEnv: undefined, runs: {} });
+    expect(mockRun).toHaveBeenCalledWith(target);
+    await expect(s.latestRuns(50, user)).resolves.toEqual({ e2e, rule });
+    await expect(s.latestRuns(50, { ...user, userId: 'u2' } as AuthenticatedUser)).resolves.toEqual({});
+    expect(getRuleById).toHaveBeenLastCalledWith(50, { ...user, userId: 'u2' });
   });
 
-  it('reports a run that fails and starts the next rule run from a new transaction', async () => {
+  it('reports a run whose test Tazama or end-to-end part fails in both results', async () => {
     const s = service();
     job({ state: 'completed', returnvalue: result() });
-    mockEndToEnd.mockResolvedValueOnce({ kind: 'e2e', ok: true, msgId: 'e2e-1', ranAt: 't', tookMs: 1 });
-    await s.runEndToEnd(50, user);
-    mockRunRule.mockRejectedValueOnce(new Error('Tazama has not evaluated a message with id e2e-1'));
+    testEnvs.run.mockRejectedValueOnce(new Error('2 test environments are running (901@4.0.0, 021@4.0.0); try again in a minute'));
 
-    await expect(s.runRule(50, user)).resolves.toMatchObject({ kind: 'rule', ok: false, error: 'Tazama has not evaluated a message with id e2e-1' });
-    mockRunRule.mockResolvedValueOnce({ kind: 'rule', ok: true, msgId: 'm2', ranAt: 't', tookMs: 1 });
-    await s.runRule(50, user);
-    expect(mockRunRule).toHaveBeenLastCalledWith(target, undefined);
+    const runs = await s.run(50, user);
+    expect(runs.e2e).toMatchObject({ kind: 'e2e', ok: false, error: '2 test environments are running (901@4.0.0, 021@4.0.0); try again in a minute' });
+    expect(runs.rule).toMatchObject({ kind: 'rule', ok: false, error: expect.stringContaining('Not run, because the end-to-end run failed: 2 test environments') });
+    expect(mockRun).not.toHaveBeenCalled();
+
+    mockRun.mockRejectedValueOnce(new Error('No evaluation for m1 within 60 s'));
+    await expect(s.run(50, user)).resolves.toMatchObject({ e2e: { ok: false, error: 'No evaluation for m1 within 60 s' }, rule: { ok: false } });
+    await expect(s.latestRuns(50, user)).resolves.toMatchObject({ e2e: { error: 'No evaluation for m1 within 60 s' } });
   });
 
   it('runs nothing without a passed, pushed build of the current version or a rule config', async () => {
     const s = service();
     const noBuild = { ok: false, error: 'There is no passed build with a pushed image to run; run Build & Test first.' };
-    await expect(s.runEndToEnd(50, user)).resolves.toMatchObject({ kind: 'e2e', ...noBuild });
+    await expect(s.run(50, user)).resolves.toMatchObject({ e2e: noBuild });
 
     job({ state: 'completed', returnvalue: result({ image: { ref: 'localhost:5000/tazama/rule-amount102:1.0.0', id: 'sha256:img' } }) });
-    await expect(s.runRule(50, user)).resolves.toMatchObject(noBuild);
+    await expect(s.run(50, user)).resolves.toMatchObject({ e2e: noBuild });
 
     job({ state: 'completed', data: { source: { ruleId: 'amount102', version: '0.9.0' } }, returnvalue: result() });
-    await expect(s.runRule(50, user)).resolves.toMatchObject({ ok: false, error: 'The last build is of amount102@0.9.0; run Build & Test for amount102@1.0.0 first.' });
+    await expect(s.run(50, user)).resolves.toMatchObject({ e2e: { ok: false, error: 'The last build is of amount102@0.9.0; run Build & Test for amount102@1.0.0 first.' } });
 
     getRuleConfiguration.mockRejectedValueOnce(new Error('Configuration not found'));
-    await expect(s.runRule(50, user)).rejects.toThrow('Rule config Amount102@1.0.0 was not found');
-    expect(testEnvs.acquire).not.toHaveBeenCalled();
-  });
-
-  it('reports a test environment that does not start', async () => {
-    const s = service();
-
-    job({ state: 'completed', returnvalue: result() });
-    testEnvs.acquire.mockRejectedValueOnce(new Error('2 test environments are running (901@4.0.0, 021@4.0.0); one stops by t'));
-    await expect(s.runRule(50, user)).resolves.toMatchObject({ kind: 'rule', ok: false, error: expect.stringContaining('2 test environments are running') });
-    expect(mockRunRule).not.toHaveBeenCalled();
-  });
-
-  it('stops the test environment of a rule', async () => {
-    testEnvs.stopRule.mockResolvedValueOnce(true).mockResolvedValueOnce(false);
-    await expect(service().stopTestEnv(50, user)).resolves.toEqual({ stopped: true });
-    await expect(service().stopTestEnv(50, user)).resolves.toEqual({ stopped: false });
-    expect(testEnvs.stopRule).toHaveBeenCalledWith({ ruleId: 'amount102', tenantId: 'DEFAULT' }, 'u1');
-
-    await expect(service(false).runRule(50, user)).rejects.toThrow(ServiceUnavailableException);
-    await expect(service(false).stopTestEnv(50, user)).rejects.toThrow(ServiceUnavailableException);
+    await expect(s.run(50, user)).rejects.toThrow('Rule config Amount102@1.0.0 was not found');
+    expect(testEnvs.run).not.toHaveBeenCalled();
   });
 
   it('describes the configuration without credentials', () => {

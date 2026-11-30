@@ -57,16 +57,9 @@ export interface RuleRunResult {
   error?: string;
 }
 
-export interface RuleTestEnvStatus {
-  state: 'starting' | 'running';
-  image: string;
-  startedAt: string;
-  expiresAt: string;
-}
-
-export interface RuleTestEnvView {
-  testEnv?: RuleTestEnvStatus;
-  runs: Partial<Record<RuleRunResult['kind'], RuleRunResult>>;
+export interface RuleRuns {
+  rule?: RuleRunResult;
+  e2e?: RuleRunResult;
 }
 
 export interface RuleBuildJobResult {

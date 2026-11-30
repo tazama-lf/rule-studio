@@ -68,18 +68,36 @@ describe('RuleRunner', () => {
     expect(published.message).toMatchObject({ transaction, DataCache: { cdtrAcctId: 'c1' }, networkMap: replayNetworkMap(target) });
   });
 
-  it('first puts a sample transaction through TMS when there is no evaluated message to replay', async () => {
-    evaluation.mockImplementation(async () => ({ transaction: tms()[1], dataCache: {}, report: { status: 'NALT', tadpResult: { typologyResult: [] } } }));
+  it('runs a transaction end to end, then replays it straight to the rule, and returns both results', async () => {
+    evaluation.mockImplementation(async () => ({
+      transaction: tms()[1],
+      dataCache: {},
+      report: { status: 'NALT', tadpResult: { typologyResult: [{ cfg: 'trs-021@4.0.0', result: 0, ruleResults: [{ id: '021@4.0.0', subRuleRef: '.x01' }] }] } },
+    }));
     routes['POST http://nats-utilities:4000/natsPublish'] = (body) => ({
       status: 200,
       body: { data: { transaction: (body as { message: { transaction: unknown } }).message.transaction, ruleResult: { subRuleRef: '.x01' } } },
     });
 
-    const result = await runner().runRule(target);
+    const { e2e, rule } = await runner().run(target);
 
     expect(tms().map((m) => m.TxTp)).toEqual(['pacs.008.001.10', 'pacs.002.001.12']);
-    expect(calls.filter((c) => c.url.startsWith('http://tms')).every((c) => c.method === 'POST')).toBe(true);
-    expect(result).toMatchObject({ kind: 'rule', ok: true, msgId: msgIdOf(tms()[1] as never), result: { subRuleRef: '.x01' } });
+    const msgId = msgIdOf(tms()[1] as never);
+    expect(e2e).toMatchObject({ kind: 'e2e', ok: true, msgId, result: { subRuleRef: '.x01' } });
+    expect(rule).toMatchObject({ kind: 'rule', ok: true, msgId, result: { subRuleRef: '.x01' } });
+  });
+
+  it('keeps the end-to-end result when the replay to the rule fails', async () => {
+    evaluation.mockImplementation(async () => ({
+      transaction: tms()[1],
+      report: { status: 'NALT', tadpResult: { typologyResult: [{ cfg: 'trs-021@4.0.0', ruleResults: [{ id: '021@4.0.0', subRuleRef: '.x01' }] }] } },
+    }));
+    routes['POST http://nats-utilities:4000/natsPublish'] = () => ({ status: 500, body: 'down' });
+
+    const { e2e, rule } = await runner().run(target);
+
+    expect(e2e).toMatchObject({ kind: 'e2e', ok: true });
+    expect(rule).toMatchObject({ kind: 'rule', ok: false, error: expect.stringContaining('nats-utilities answered HTTP 500') });
   });
 
   it('refuses to replay a message that was never evaluated, of another type, or answered by another transaction', async () => {

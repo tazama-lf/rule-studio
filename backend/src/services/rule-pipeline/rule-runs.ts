@@ -1,6 +1,6 @@
 import { setTimeout as sleep } from 'node:timers/promises';
 import { type NetworkMap, parse, poll, reasonOf, ruleRef, type RuleTarget, TYPOLOGY_ID, typologyCfg } from './rule-target';
-import type { RuleAlert, RuleResultView, RuleRunResult } from './rule-pipeline.types';
+import type { RuleAlert, RuleResultView, RuleRunResult, RuleRuns } from './rule-pipeline.types';
 import { type Message, msgIdOf, sampleTransactions } from './rule-samples';
 
 export interface TazamaEndpoints {
@@ -35,11 +35,25 @@ function messageFor(messages: Message[], txtp: string): Message {
   return message;
 }
 
+export const failedRun = (kind: RuleRunResult['kind'], startedAt: number, error: string): RuleRunResult => ({
+  kind,
+  ok: false,
+  ranAt: new Date(startedAt).toISOString(),
+  tookMs: Date.now() - startedAt,
+  error,
+});
+
 export class RuleRunner {
   constructor(private readonly tazama: TazamaEndpoints) {}
 
-  async runRule(target: RuleTarget, msgId?: string, timeoutMs = 30_000): Promise<RuleRunResult> {
-    const id = msgId ?? (await this.evaluateSample(target, 60_000)).msgId;
+  async run(target: RuleTarget): Promise<RuleRuns> {
+    const e2e = await this.endToEnd(target);
+    const started = Date.now();
+    const rule = await this.runRule(target, e2e.msgId ?? '').catch((err: unknown) => failedRun('rule', started, (err as Error).message));
+    return { e2e, rule };
+  }
+
+  async runRule(target: RuleTarget, id: string, timeoutMs = 30_000): Promise<RuleRunResult> {
     const evaluated = await this.evaluatedMessage(id, target);
     const started = Date.now();
     const response = await fetch(`${this.tazama.natsUtilsUrl}/natsPublish`, {

@@ -96,6 +96,10 @@ const envs = (limit = 2): RuleTestEnvs => new RuleTestEnvs({ ...profile.testEnv,
 const networks = (): string[] => mockDockerode.createNetwork.mock.calls.map(([options]) => (options as { Name: string }).Name);
 const idOf = (network: string): string => network.replace('trs-test-', '');
 const flush = async (): Promise<void> => await new Promise((resolve) => setImmediate(resolve));
+const settle = async (): Promise<void> => {
+  for (let tick = 0; tick < 10; tick += 1) await flush();
+};
+const removed = (network: string): string[] => [`${idOf(network)}-container`, network];
 const gate = (): { wait: Promise<void>; open: () => void } => {
   let open = (): void => undefined;
   const wait = new Promise<void>((resolve) => {
@@ -135,16 +139,12 @@ describe('seedSql', () => {
 });
 
 describe('RuleTestEnvs', () => {
-  let now: number;
-
   beforeEach(() => {
     mockStarted.length = 0;
     mockRemoved.length = 0;
     mockFailing.clear();
     mockDelayed.clear();
-    now = Date.parse('2026-11-29T10:00:00Z');
-    jest.spyOn(Date, 'now').mockImplementation(() => now);
-    mockDockerode.createNetwork.mockResolvedValue(undefined);
+    mockDockerode.createNetwork.mockReset().mockResolvedValue(undefined);
     mockDockerode.getContainer.mockImplementation((id) => ({
       remove: async () => {
         mockRemoved.push(id);
@@ -168,13 +168,13 @@ describe('RuleTestEnvs', () => {
     jest.restoreAllMocks();
   });
 
-  it('starts a labelled Tazama on its own network with only this rule in it, and returns its endpoints', async () => {
-    const env = await envs().acquire(target, image, 'u1');
+  it('starts a labelled Tazama on its own network with only this rule in it, and hands its endpoints to the run', async () => {
+    const endpoints = await envs().run(target, image, async (env) => env);
 
     expect(pullImage).toHaveBeenCalledWith(profile.image, image);
     const [network] = networks();
     expect(network).toMatch(/^trs-test-[0-9a-f]{8}$/);
-    const id = network.replace('trs-test-', '');
+    const id = idOf(network);
     expect(mockDockerode.createNetwork).toHaveBeenCalledWith({ Name: network, Labels: { [TEST_ENV_LABEL]: id } });
     expect(mockStarted.map((s) => s.aliases[0])).toEqual([
       'postgres',
@@ -196,177 +196,114 @@ describe('RuleTestEnvs', () => {
     expect(byAlias.rule).toMatchObject({ image, environment: expect.objectContaining({ RULE_NAME: '021', RULE_VERSION: '4.0.0', APM_SERVICE_NAME: 'rule' }) });
     expect(byAlias.tms.environment).toMatchObject({ AUTHENTICATED: 'false', PRODUCER_STREAM: 'event-director', EVENT_HISTORY_DATABASE_HOST: 'postgres' });
     expect(byAlias.tms.image).toBe('tazamaorg/tms-service:rc');
-    expect(env).toMatchObject({ tmsUrl: 'http://host.docker.internal:33000', natsUtilsUrl: 'http://host.docker.internal:34000' });
+    expect(endpoints).toMatchObject({ tmsUrl: 'http://host.docker.internal:33000', natsUtilsUrl: 'http://host.docker.internal:34000' });
   });
 
   it('reads an evaluation from its own database', async () => {
-    const env = await envs().acquire(target, image, 'u1');
     mockExec.mockResolvedValueOnce({ stdout: '{"report":{"status":"NALT"}}\n', stderr: '', exitCode: 0 }).mockResolvedValueOnce({ stdout: '', stderr: '', exitCode: 0 });
 
-    await expect(env.evaluation('abc123')).resolves.toEqual({ report: { status: 'NALT' } });
-    await expect(env.evaluation('missing')).resolves.toBeUndefined();
-    expect(mockExec).toHaveBeenCalledWith(['psql', '-U', 'postgres', '-d', 'evaluation', '-At', '-c', "select evaluation from evaluation where messageid = 'abc123'"]);
-    await expect(env.evaluation("x' or '1'='1")).rejects.toThrow('is not a message id');
-  });
-
-  it('reuses a running environment for the same image, and replaces it for a new image or another rule of the same user', async () => {
-    const testEnvs = envs();
-    const first = await testEnvs.acquire(target, image, 'u1');
-    now += 60_000;
-    await expect(testEnvs.acquire(target, image, 'u1')).resolves.toBe(first);
-    expect(networks()).toHaveLength(1);
-    expect(testEnvs.status(target, 'u1')).toMatchObject({ state: 'running', image, expiresAt: new Date(now + 15 * 60_000).toISOString() });
-
-    const [firstNetwork] = networks();
-    await testEnvs.acquire(target, `${image}b`, 'u1');
-    expect(mockRemoved).toEqual(expect.arrayContaining([`${firstNetwork.replace('trs-test-', '')}-container`, firstNetwork]));
-
-    await testEnvs.acquire(other, image, 'u1');
-    expect(testEnvs.status(target, 'u1')).toBeUndefined();
-    expect(testEnvs.status(other, 'u1')).toMatchObject({ state: 'running' });
-    expect(networks()).toHaveLength(3);
-  });
-
-  it("gives each user their own environment of a rule, and stops a user's own or, after a new build, all of them", async () => {
-    const testEnvs = envs(3);
-    const first = await testEnvs.acquire(target, image, 'u1');
-    await expect(testEnvs.acquire(target, image, 'u2')).resolves.not.toBe(first);
-    expect(networks()).toHaveLength(2);
-
-    await expect(testEnvs.stopRule(target, 'u1')).resolves.toBe(true);
-    expect(testEnvs.status(target, 'u1')).toBeUndefined();
-    expect(testEnvs.status(target, 'u2')).toMatchObject({ state: 'running' });
-
-    await testEnvs.acquire(target, image, 'u1');
-    await testEnvs.acquire(other, image, 'u3');
-    await testEnvs.stopAllOfRule(target);
-    expect(testEnvs.status(target, 'u1')).toBeUndefined();
-    expect(testEnvs.status(target, 'u2')).toBeUndefined();
-    expect(testEnvs.status(other, 'u3')).toMatchObject({ state: 'running' });
-  });
-
-  it('replaces an environment when the rule config changed since it started', async () => {
-    const testEnvs = envs();
-    const first = await testEnvs.acquire(target, image, 'u1');
-    const changed = { ...target, config: { ...config, config: { ...config.config, bands: [{ subRuleRef: '.02' }] } } };
-
-    await expect(testEnvs.acquire(changed, image, 'u1')).resolves.not.toBe(first);
-    expect(networks()).toHaveLength(2);
-    expect(mockStarted.filter((s) => s.aliases[0] === 'postgres').at(-1)?.files[1].content).toBe(seedSql(changed));
-  });
-
-  it('stops an environment that is still starting only once what it created is removed, and fails its run', async () => {
-    const testEnvs = envs();
-    const pulled = gate();
-    (pullImage as jest.Mock<() => Promise<void>>).mockReturnValueOnce(pulled.wait);
-    const starting = testEnvs.acquire(target, image, 'u1');
-    const failed = expect(starting).rejects.toThrow('The test environment was stopped before it was ready');
-    let stopped = false;
-    const stopping = testEnvs.stopRule(target, 'u1').then((result) => {
-      stopped = true;
-      return result;
+    await envs().run(target, image, async (env) => {
+      await expect(env.evaluation('abc123')).resolves.toEqual({ report: { status: 'NALT' } });
+      await expect(env.evaluation('missing')).resolves.toBeUndefined();
+      await expect(env.evaluation("x' or '1'='1")).rejects.toThrow('is not a message id');
     });
-    await flush();
-    expect(stopped).toBe(false);
-    expect(testEnvs.status(target, 'u1')).toBeUndefined();
+    expect(mockExec).toHaveBeenCalledWith(['psql', '-U', 'postgres', '-d', 'evaluation', '-At', '-c', "select evaluation from evaluation where messageid = 'abc123'"]);
+  });
 
-    pulled.open();
-    await expect(stopping).resolves.toBe(true);
-    const [network] = networks();
-    expect(mockRemoved).toEqual(expect.arrayContaining([`${idOf(network)}-container`, network]));
-    await failed;
+  it('removes the environment right after each run, whether the run passed or failed, and starts a fresh one every time', async () => {
+    const testEnvs = envs();
+    await expect(testEnvs.run(target, image, async () => 'done')).resolves.toBe('done');
+    await settle();
+    expect(mockRemoved).toEqual(expect.arrayContaining(removed(networks()[0])));
+
+    await expect(
+      testEnvs.run(target, image, async () => {
+        throw new Error('No evaluation for m1 within 60 s');
+      }),
+    ).rejects.toThrow('No evaluation for m1 within 60 s');
+    await settle();
+    expect(networks()).toHaveLength(2);
+    expect(mockRemoved).toEqual(expect.arrayContaining(removed(networks()[1])));
+  });
+
+  it('counts an environment until it is removed, and refuses a run over the limit', async () => {
+    const testEnvs = envs(1);
+    const work = gate();
+    const networkRemoved = gate();
+    const first = testEnvs.run(other, image, async () => await work.wait);
+    await settle();
+
+    await expect(testEnvs.run(target, image, async () => 'second')).rejects.toThrow('1 test environments are running (901@4.0.0); try again in a minute');
+    mockDockerode.getNetwork.mockImplementationOnce(() => ({ remove: async () => await networkRemoved.wait }));
+    work.open();
+    await first;
+    await settle();
+    await expect(testEnvs.run(target, image, async () => 'second')).rejects.toThrow('1 test environments are running');
+
+    networkRemoved.open();
+    await settle();
+    await expect(testEnvs.run(target, image, async () => 'second')).resolves.toBe('second');
   });
 
   it('waits for every container of a group to start or fail before it removes the environment', async () => {
-    const testEnvs = envs();
     const natsStarted = gate();
     mockDelayed.set('nats', natsStarted.wait);
     mockFailing.add('postgres');
-    const starting = testEnvs.acquire(target, image, 'u1');
+    const running = envs().run(target, image, async () => 'never');
     await flush();
     expect(mockRemoved).toEqual([]);
 
     natsStarted.open();
-    await expect(starting).rejects.toThrow('postgres did not start');
+    await expect(running).rejects.toThrow('postgres did not start');
+    await settle();
     expect(mockStarted.map((s) => s.aliases[0])).toEqual(['valkey', 'nats']);
-    expect(mockRemoved).toEqual(expect.arrayContaining([`${idOf(networks()[0])}-container`, networks()[0]]));
-  });
-
-  it('refuses a new environment while the limit of other users runs, and says when one stops', async () => {
-    const testEnvs = envs(1);
-    await testEnvs.acquire(other, image, 'u2');
-
-    await expect(testEnvs.acquire(target, image, 'u1')).rejects.toThrow('1 test environments are running (901@4.0.0); one stops by 2026-11-29T10:15:00.000Z');
-    expect(networks()).toHaveLength(1);
+    expect(mockRemoved).toEqual(expect.arrayContaining(removed(networks()[0])));
   });
 
   it('removes everything it started when a service does not start, and says which one', async () => {
-    const testEnvs = envs();
     mockFailing.add('event-adjudicator');
+    const work = jest.fn<() => Promise<void>>();
 
-    await expect(testEnvs.acquire(target, image, 'u1')).rejects.toThrow(/event-adjudicator did not start: Log stream ended.*\nError: boom/s);
-    const [network] = networks();
-    expect(mockRemoved).toEqual(expect.arrayContaining([`${network.replace('trs-test-', '')}-container`, network]));
-    expect(testEnvs.status(target, 'u1')).toBeUndefined();
+    await expect(envs().run(target, image, work)).rejects.toThrow(/event-adjudicator did not start: Log stream ended.*\nError: boom/s);
+    await settle();
+    expect(work).not.toHaveBeenCalled();
+    expect(mockRemoved).toEqual(expect.arrayContaining(removed(networks()[0])));
   });
 
-  it('stops an environment when asked, after 15 idle minutes or after an hour, and removes what no environment owns', async () => {
+  it('sweeps away what no running environment owns, but not one that starts while it lists the leftovers', async () => {
     const testEnvs = envs();
-    await testEnvs.acquire(target, image, 'u1');
-    await expect(testEnvs.stopRule(target, 'u1')).resolves.toBe(true);
-    await expect(testEnvs.stopRule(target, 'u1')).resolves.toBe(false);
-
-    await testEnvs.acquire(target, image, 'u1');
-    now += 14 * 60_000;
-    await testEnvs.sweep();
-    expect(testEnvs.status(target, 'u1')).toBeDefined();
-    now += 2 * 60_000;
-    await testEnvs.sweep();
-    expect(testEnvs.status(target, 'u1')).toBeUndefined();
-
-    await testEnvs.acquire(target, image, 'u1');
-    for (let run = 0; run < 4; run += 1) {
-      now += 12 * 60_000;
-      await testEnvs.acquire(target, image, 'u1');
-    }
-    expect(networks()).toHaveLength(3);
-    now += 13 * 60_000;
-    await testEnvs.sweep();
-    expect(testEnvs.status(target, 'u1')).toBeUndefined();
-    await testEnvs.acquire(target, image, 'u1');
-    expect(networks()).toHaveLength(4);
-
-    mockRemoved.length = 0;
     mockDockerode.listContainers.mockResolvedValueOnce([{ Id: 'old', Labels: { [TEST_ENV_LABEL]: 'deadbeef' } }]);
     mockDockerode.listNetworks.mockResolvedValueOnce([{ Labels: { [TEST_ENV_LABEL]: 'cafebabe' } }]);
     await testEnvs.sweep();
     expect(mockRemoved).toEqual(expect.arrayContaining(['deadbeef-container', 'trs-test-deadbeef', 'cafebabe-container', 'trs-test-cafebabe']));
-  });
 
-  it('does not sweep away an environment that starts while it lists the leftovers', async () => {
-    const testEnvs = envs();
-    let starting: Promise<unknown> | undefined;
+    mockRemoved.length = 0;
+    const work = gate();
+    let running: Promise<unknown> | undefined;
     mockDockerode.listContainers.mockImplementationOnce(async () => {
-      starting = testEnvs.acquire(target, image, 'u1');
-      await flush();
+      running = testEnvs.run(target, image, async () => await work.wait);
+      await settle();
       return [{ Id: 'new', Labels: { [TEST_ENV_LABEL]: idOf(networks()[0]) } }];
     });
-
     await testEnvs.sweep();
-    await starting;
     expect(mockRemoved).toEqual([]);
-    expect(testEnvs.status(target, 'u1')).toMatchObject({ state: 'running' });
+    work.open();
+    await running;
   });
 
-  it('only sweeps when the pipeline is on', async () => {
+  it('only sweeps when the pipeline is on, and removes running environments on shutdown', async () => {
     await new RuleTestEnvs(profile.testEnv, profile.image, false).onModuleInit();
     expect(mockDockerode.listContainers).not.toHaveBeenCalled();
 
     const testEnvs = envs();
     await testEnvs.onModuleInit();
     expect(mockDockerode.listContainers).toHaveBeenCalledWith({ all: true, filters: { label: [TEST_ENV_LABEL] } });
-    await testEnvs.acquire(target, image, 'u1');
+    const work = gate();
+    const running = testEnvs.run(target, image, async () => await work.wait);
+    await settle();
     await testEnvs.onModuleDestroy();
-    expect(testEnvs.status(target, 'u1')).toBeUndefined();
+    expect(mockRemoved).toEqual(expect.arrayContaining(removed(networks()[0])));
+    work.open();
+    await running;
   });
 });

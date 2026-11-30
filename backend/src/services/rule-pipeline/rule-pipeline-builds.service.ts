@@ -6,8 +6,8 @@ import type { AuthenticatedUser } from '../auth/auth.types';
 import { RulesService } from '../rules/rules.service';
 import type { ArtifactProfile } from './artifact-profile';
 import { pinnedImage, type RuleConfiguration, type RuleTarget } from './rule-target';
-import { RuleRunner } from './rule-runs';
-import { RuleTestEnvs, type TestEnv } from './rule-test-env';
+import { failedRun, RuleRunner } from './rule-runs';
+import { RuleTestEnvs } from './rule-test-env';
 import { assertValidRuleSource } from './rule-workspace';
 import {
   ARTIFACT_PROFILE,
@@ -17,16 +17,13 @@ import {
   type RuleBuildProgress,
   type RuleBuildView,
   type RulePipelineConfigView,
-  type RuleRunResult,
-  type RuleTestEnvView,
+  type RuleRuns,
 } from './rule-pipeline.types';
 
 type BuildJob = Job<RuleBuildJobData, RuleBuildJobResult>;
 
 const resultOf = (job: BuildJob): RuleBuildJobResult | undefined => job.returnvalue;
 const tenantOf = (job: BuildJob): string => job.data.source.tenantId ?? 'DEFAULT';
-
-type RuleRuns = RuleTestEnvView['runs'];
 
 function completedView(base: RuleBuildView, { build }: RuleBuildJobResult): RuleBuildView {
   return {
@@ -155,51 +152,29 @@ export class RulePipelineBuildsService {
     return { file: info.file, integrity: info.integrity, data: Buffer.from(tgz, 'base64') };
   }
 
-  async testEnv(ruleDbId: number, user: AuthenticatedUser): Promise<RuleTestEnvView> {
+  async latestRuns(ruleDbId: number, user: AuthenticatedUser): Promise<RuleRuns> {
     this.assertEnabled();
-    const rule = await this.rulesService.getRuleById(ruleDbId, user);
-    const [name] = ruleConfigIdOf(ruleDbId, rule.rule_config_id);
-    const testEnv = this.testEnvs.status({ ruleId: name.toLowerCase(), tenantId: user.tenantId }, user.userId);
-    return { testEnv, runs: this.runs.get(this.runKey(ruleDbId, user)) ?? {} };
+    await this.rulesService.getRuleById(ruleDbId, user);
+    return this.runs.get(this.runKey(ruleDbId, user)) ?? {};
   }
 
-  async runRule(ruleDbId: number, user: AuthenticatedUser): Promise<RuleRunResult> {
-    return await this.run(ruleDbId, user, 'rule', async (env, target) => await new RuleRunner(env).runRule(target, env.msgId));
-  }
-
-  async runEndToEnd(ruleDbId: number, user: AuthenticatedUser): Promise<RuleRunResult> {
-    return await this.run(ruleDbId, user, 'e2e', async (env, target) => await new RuleRunner(env).endToEnd(target));
-  }
-
-  async stopTestEnv(ruleDbId: number, user: AuthenticatedUser): Promise<{ stopped: boolean }> {
-    this.assertEnabled();
-    const rule = await this.rulesService.getRuleById(ruleDbId, user);
-    const [name] = ruleConfigIdOf(ruleDbId, rule.rule_config_id);
-    return { stopped: await this.testEnvs.stopRule({ ruleId: name.toLowerCase(), tenantId: user.tenantId }, user.userId) };
-  }
-
-  private async run(
-    ruleDbId: number,
-    user: AuthenticatedUser,
-    kind: RuleRunResult['kind'],
-    work: (env: TestEnv, target: RuleTarget) => Promise<RuleRunResult>,
-  ): Promise<RuleRunResult> {
+  async run(ruleDbId: number, user: AuthenticatedUser): Promise<RuleRuns> {
     this.assertEnabled();
     const target = await this.target(ruleDbId, user);
-    const key = this.runKey(ruleDbId, user);
-    const ranAt = new Date();
-    let env: TestEnv | undefined;
-    let result: RuleRunResult;
+    const started = Date.now();
+    let runs: RuleRuns;
     try {
       const build = await this.passedBuild(ruleDbId, target);
-      env = await this.testEnvs.acquire(target, pinnedImage(build.image), user.userId);
-      result = await work(env, target);
+      runs = await this.testEnvs.run(target, pinnedImage(build.image), async (env) => await new RuleRunner(env).run(target));
     } catch (err) {
-      result = { kind, ok: false, ranAt: ranAt.toISOString(), tookMs: Date.now() - ranAt.getTime(), error: (err as Error).message };
+      const error = (err as Error).message;
+      runs = {
+        e2e: failedRun('e2e', started, error),
+        rule: failedRun('rule', started, `Not run, because the end-to-end run failed: ${error}`),
+      };
     }
-    if (env) env.msgId = result.msgId;
-    this.runs.set(key, { ...this.runs.get(key), [kind]: result });
-    return result;
+    this.runs.set(this.runKey(ruleDbId, user), runs);
+    return runs;
   }
 
   private async passedBuild(ruleDbId: number, target: RuleTarget): Promise<RuleBuildView & { image: { ref: string; digest: string } }> {

@@ -34,8 +34,6 @@ export interface TestEnvImages {
 
 export interface TestEnvProfile {
   images: TestEnvImages;
-  idleMs: number;
-  maxLifetimeMs: number;
   limit: number;
 }
 
@@ -117,8 +115,6 @@ function loadImage(env: NodeJS.ProcessEnv): ImageProfile {
   };
 }
 
-const minutes = (value: string | undefined, fallback: number): number => (Number(value) || fallback) * 60_000;
-
 function loadTestEnv(env: NodeJS.ProcessEnv): TestEnvProfile {
   const namespace = trimSlash(env.TAZAMA_IMAGE_NAMESPACE ?? 'tazamaorg');
   const tazama = (name: string): string => `${namespace}/${name}:${env.TAZAMA_IMAGE_TAG ?? 'rc'}`;
@@ -134,8 +130,6 @@ function loadTestEnv(env: NodeJS.ProcessEnv): TestEnvProfile {
       typologyProcessor: tazama('typology-processor'),
       eventAdjudicator: tazama('event-adjudicator'),
     },
-    idleMs: minutes(env.RULE_TEST_ENV_IDLE_MINUTES, 15),
-    maxLifetimeMs: minutes(env.RULE_TEST_ENV_MAX_MINUTES, 60),
     limit: Number(env.RULE_TEST_ENV_LIMIT) || 2,
   };
 }

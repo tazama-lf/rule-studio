@@ -1,12 +1,9 @@
 import PlayArrowIcon from '@mui/icons-material/PlayArrow';
-import StopIcon from '@mui/icons-material/Stop';
-import SwapHorizIcon from '@mui/icons-material/SwapHoriz';
 import { Box, Chip } from "@mui/material";
-import { useEffect } from "react";
 import toast from "react-hot-toast";
 import Button from "../../../../components/Button";
 import { Text } from "../../../../components/Text";
-import { useGetRuleTestEnvQuery, useRunEndToEndMutation, useRunRuleMutation, useStopTestEnvMutation, type RuleBuild, type RuleResult, type RuleRun, type RuleTestEnv } from "../../../../redux/Api/RulePipeline";
+import { useGetRuleRunsQuery, useRunRuleMutation, type RuleBuild, type RuleResult, type RuleRun } from "../../../../redux/Api/RulePipeline";
 import { describeResult, formatDuration } from "./useRulePipelineController";
 
 interface IRuleRuns {
@@ -22,30 +19,11 @@ const Mono = ({ children }: { children: React.ReactNode }) => (
     <Text size={'sub'} color="black" sx={{ fontFamily: 'monospace', wordBreak: 'break-all' }}>{children}</Text>
 )
 
-const TEST_ENV_STATE: Record<RuleTestEnv['state'], { label: string; color: ChipColor }> = {
-    starting: { label: 'Starting', color: 'info' },
-    running: { label: 'Running', color: 'success' },
-}
-
-const timeOf = (iso: string): string => new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-
-const hintOf = (digest: string | undefined, testEnv: RuleTestEnv | undefined, starting: boolean): string => {
+const hintOf = (digest: string | undefined, running: boolean): string => {
     if (!digest) return 'Build & Test has to pass before the rule can run.'
-    if (starting) return 'Starting a test Tazama with only this rule in it. The first run takes up to a minute.'
-    const runs = 'Run rule sends the latest evaluated transaction straight to this rule. Run end to end sends a new pacs.008 and pacs.002 through TMS and shows the alert.'
-    if (testEnv) return `${runs} Both use this rule's test Tazama, which stops on its own at ${timeOf(testEnv.expiresAt)} or when a new build passes.`
-    return `${runs} Both run in a test Tazama with only this rule in it, and send nothing to the shared Tazama.`
+    if (running) return 'Starting a test Tazama with only this rule in it and running the transactions. This takes about 10 s.'
+    return 'Run starts a test Tazama with only this rule in it, sends a new pacs.008 and pacs.002 through it, replays the evaluated transaction straight to the rule, then removes the Tazama. Nothing is sent to the shared Tazama.'
 }
-
-const TestEnvironment = ({ testEnv }: { testEnv: RuleTestEnv }) => (
-    <Box display={'flex'} alignItems={'center'} flexWrap={'wrap'} gap={1.5} mt={1.5}>
-        <Text size={'sub'} weight={600} color="black">Test environment</Text>
-        <Chip size="small" label={TEST_ENV_STATE[testEnv.state].label} color={TEST_ENV_STATE[testEnv.state].color} />
-        <Text size={'sub'} color="text.ternary">
-            since {timeOf(testEnv.startedAt)}{testEnv.state === 'running' ? ` · stops at ${timeOf(testEnv.expiresAt)}` : ''}
-        </Text>
-    </Box>
-)
 
 const EVALUATION_STATUS: Record<string, { label: string; color: ChipColor }> = {
     ALRT: { label: 'Alert', color: 'error' },
@@ -116,84 +94,47 @@ const EvaluationResult = ({ run }: { run: RuleRun }) => {
 }
 
 const RuleRuns = ({ ruleId, build, canRun, onRunPassed }: IRuleRuns) => {
-    const { currentData: data, refetch } = useGetRuleTestEnvQuery(ruleId as number, { skip: !ruleId, refetchOnMountOrArgChange: true })
-    const [runRule, { isLoading: runningRule }] = useRunRuleMutation()
-    const [runEndToEnd, { isLoading: runningEndToEnd }] = useRunEndToEndMutation()
-    const [stopTestEnv, { isLoading: stopping }] = useStopTestEnvMutation()
-
-    const envExists = Boolean(data?.testEnv)
-    useEffect(() => {
-        if (!envExists) return
-        const timer = setInterval(() => { void refetch() }, 30_000)
-        return () => clearInterval(timer)
-    }, [envExists, refetch])
+    const { currentData: data } = useGetRuleRunsQuery(ruleId as number, { skip: !ruleId, refetchOnMountOrArgChange: true })
+    const [runRule, { isLoading: running }] = useRunRuleMutation()
 
     if (!ruleId || !data) return null
-    const busy = runningRule || runningEndToEnd || stopping
     const digest = build?.status === 'passed' ? build.image?.digest : undefined
-    const { testEnv, runs: { rule, e2e } } = data
-    const starting = (runningRule || runningEndToEnd) && testEnv?.state !== 'running'
+    const { rule, e2e } = data
 
-    const handleStop = () => {
-        void stopTestEnv(ruleId).unwrap()
-            .then(() => toast.success('Test environment stopped'))
-            .catch((err: unknown) => toast.error(errorOf(err, 'The test environment could not be stopped')))
-    }
-
-    const report = (run: RuleRun) => {
-        if (!run.ok) {
-            toast.error(run.error ?? 'The run failed')
-            return
-        }
-        toast.success(`${run.kind === 'rule' ? 'Rule' : 'End to end'}: ${describeResult(run.result, run.reason)}`)
-        onRunPassed?.()
+    const handleRun = () => {
+        void runRule(ruleId).unwrap()
+            .then((runs) => {
+                const failed = [runs.e2e, runs.rule].find((run) => !run?.ok)
+                if (failed) {
+                    toast.error(failed.error ?? 'The run failed')
+                    return
+                }
+                toast.success(`Rule: ${describeResult(runs.rule?.result, runs.rule?.reason)}`)
+                onRunPassed?.()
+            })
+            .catch((err: unknown) => toast.error(errorOf(err, 'The run could not start')))
     }
 
     return (
         <Box mt={3} p={2} border={'1px solid'} borderColor={'static.border'} borderRadius={2}>
             <Text size={'main'} color="black">Spin up environment & Run</Text>
-            {testEnv && <TestEnvironment testEnv={testEnv} />}
 
             {canRun &&
                 <>
-                    <Box display={'flex'} flexWrap={'wrap'} alignItems={'center'} gap={2} mt={2}>
+                    <Box mt={2}>
                         <Button
                             height="40px"
                             width="150px"
                             type="primary"
                             size="md"
-                            text="Run rule"
+                            text="Run"
                             Icon={PlayArrowIcon}
-                            loading={runningRule}
-                            disabled={busy || !digest}
-                            onClick={() => { void runRule(ruleId).unwrap().then(report).catch((err: unknown) => toast.error(errorOf(err, 'The rule run could not start'))) }}
+                            loading={running}
+                            disabled={running || !digest}
+                            onClick={handleRun}
                         />
-                        <Button
-                            height="40px"
-                            width="190px"
-                            type="secondary"
-                            size="md"
-                            text="Run end to end"
-                            Icon={SwapHorizIcon}
-                            loading={runningEndToEnd}
-                            disabled={busy || !digest}
-                            onClick={() => { void runEndToEnd(ruleId).unwrap().then(report).catch((err: unknown) => toast.error(errorOf(err, 'The end-to-end run could not start'))) }}
-                        />
-                        {testEnv &&
-                            <Button
-                                height="40px"
-                                width="230px"
-                                type="secondary"
-                                size="md"
-                                text="Stop test environment"
-                                Icon={StopIcon}
-                                loading={stopping}
-                                disabled={busy}
-                                onClick={handleStop}
-                            />
-                        }
                     </Box>
-                    <Text size={'sub'} color="text.ternary" sx={{ mt: 1 }}>{hintOf(digest, testEnv, starting)}</Text>
+                    <Text size={'sub'} color="text.ternary" sx={{ mt: 1 }}>{hintOf(digest, running)}</Text>
                 </>
             }
 
