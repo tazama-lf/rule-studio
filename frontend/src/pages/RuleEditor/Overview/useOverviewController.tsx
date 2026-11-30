@@ -40,7 +40,7 @@ const useOverviewController = (props: IOverviewProps) => {
         [props.data]
     )
 
-    const { enableNextTab } = useTab()
+    const { enableNextTab, enableAllTabs } = useTab()
     const { mode } = props
     const [versions, setVersions] = useState<string[]>([])
 
@@ -134,10 +134,15 @@ const useOverviewController = (props: IOverviewProps) => {
 
             insertData(res, 'trs_rule', LocalStorage, true)
 
-            if (mode !== 'clone') {
+            let hasCode = mode === 'clone'
+            if (!hasCode) {
                 setSavingDefaultFlows(true)
-                await saveDefaultFlows(String(res.id), payload.txtp)
-                    .catch(() => toast.error('The rule has no starter code yet; use Reset in the Rule builder and Test cases'))
+                hasCode = await saveDefaultFlows(String(res.id), payload.txtp)
+                    .then(() => true)
+                    .catch(() => {
+                        toast.error('The rule has no starter code yet; use Reset in the Rule builder and Test cases')
+                        return false
+                    })
                     .finally(() => setSavingDefaultFlows(false))
             }
 
@@ -148,6 +153,7 @@ const useOverviewController = (props: IOverviewProps) => {
             )
 
             // The GitHub repository is created later, on Sync On Github in the Simulation tab
+            if (hasCode) enableAllTabs()
             enableNextTab()
         } catch (error: unknown) {
             const errorMessage =

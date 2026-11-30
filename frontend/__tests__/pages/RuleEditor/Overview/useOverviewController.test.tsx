@@ -5,6 +5,7 @@ const mockExtractData = jest.fn();
 const mockInsertData = jest.fn();
 const mockOpen = jest.fn();
 const mockEnableNextTab = jest.fn();
+const mockEnableAllTabs = jest.fn();
 const mockSubmit = jest.fn();
 const mockClone = jest.fn();
 const mockCreateRepo = jest.fn();
@@ -97,6 +98,7 @@ jest.mock('../../../../src/contexts/TabContext/useTab', () => ({
         currentTab: 0,
         setCurrentTab: jest.fn(),
         enableNextTab: mockEnableNextTab,
+        enableAllTabs: mockEnableAllTabs,
     })),
 }));
 
@@ -579,6 +581,7 @@ describe('useOverviewController', () => {
 
             expect(mockClone).toHaveBeenCalledWith(expect.objectContaining({ id: 'source-rule-id' }));
             expect(toast.success).toHaveBeenCalledWith('Rule Successfully Cloned');
+            expect(mockEnableAllTabs).toHaveBeenCalledTimes(1);
             expect(mockEnableNextTab).toHaveBeenCalledTimes(1);
             expect(mockCreateRepo).not.toHaveBeenCalled();
             expect(mockSaveFlow).not.toHaveBeenCalled();
@@ -607,6 +610,7 @@ describe('useOverviewController', () => {
             ]);
             expect(toast.success).toHaveBeenCalledWith('Rule Successfully Created');
             expect(toast.error).not.toHaveBeenCalled();
+            expect(mockEnableAllTabs).toHaveBeenCalledTimes(1);
             expect(mockEnableNextTab).toHaveBeenCalledTimes(1);
         });
 
@@ -620,6 +624,7 @@ describe('useOverviewController', () => {
 
             expect(toast.error).toHaveBeenCalledWith('The rule has no starter code yet; use Reset in the Rule builder and Test cases');
             expect(toast.success).toHaveBeenCalledWith('Rule Successfully Created');
+            expect(mockEnableAllTabs).not.toHaveBeenCalled();
             expect(mockEnableNextTab).toHaveBeenCalledTimes(1);
             expect(result.current.values.createLoading).toBe(false);
         });
