@@ -88,12 +88,8 @@ const useSimulationController = (props: ISimulation) => {
     const [getEndReport, { isLoading: endReportLoading }] = useLazyGetEndReportQuery()
     const [addLogs] = useAddSimulationlogsMutation()
 
-    const updateMetadata = useCallback((metadata: Record<string, boolean>) => {
-        const body = {
-            id: data?.id,
-            body: { metadata }
-        }
-        update(body).unwrap()
+    const updateMetadata = useCallback(async (metadata: Record<string, boolean>) => {
+        await update({ id: data?.id, body: { metadata } }).unwrap()
     }, [data?.id, update])
 
     const handleApproval = (type: 'review' | 'approve' | 'reject' | 'deploy') => {
@@ -420,11 +416,10 @@ const useSimulationController = (props: ISimulation) => {
     }
 
     const handleRunPassed = useCallback(() => {
-        toggleSimulationExecuted();
-        if (claims.editor === user?.claims) {
-            updateMetadata({ sync: false, test: true, deploy: true, simulation: true });
-        }
-    }, [toggleSimulationExecuted, user?.claims, updateMetadata])
+        updateMetadata({ sync: false, test: true, deploy: true, simulation: true })
+            .then(toggleSimulationExecuted)
+            .catch(() => toast.error('The passing run could not be saved on the rule; run it again'))
+    }, [toggleSimulationExecuted, updateMetadata])
 
     const handleNetworkMap = () => {
         open('View Network Map', <ViewNetworkMap />, null, { maxWidth: 'md' })

@@ -27,6 +27,8 @@ const rules = { getRuleById, getRuleFlow, getRuleConfiguration } as unknown as R
 const ruleConfig = { id: 'amount102@1.0.0', cfg: '1.0.0', config: { bands: [{ subRuleRef: '.01' }] } };
 const target = { ruleId: 'amount102', version: '1.0.0', tenantId: 'DEFAULT', txtp: 'pacs.002.001.12', config: ruleConfig };
 
+const savedCode = { ruleCode: 'export const rule = 1;', testCode: 'test("x", () => {});' };
+
 interface FakeJob {
   id: string;
   data: Record<string, unknown> & { ruleDbId: number; source: { ruleId: string; version: string; tenantId?: string } };
@@ -45,7 +47,7 @@ const job = (over: Omit<Partial<FakeJob>, 'data'> & { data?: Partial<FakeJob['da
     timestamp: 1_000 + jobs.length,
     state: 'waiting',
     ...over,
-    data: { ruleDbId: 50, ruleConfigId: 'amount102@1.0.0', source: { ruleId: 'amount102', version: '1.0.0' }, ...over.data },
+    data: { ruleDbId: 50, ruleConfigId: 'amount102@1.0.0', source: { ruleId: 'amount102', version: '1.0.0', ...savedCode }, ...over.data },
     getState: async () => j.state,
   };
   jobs.push(j);
@@ -254,6 +256,9 @@ describe('RulePipelineBuildsService', () => {
 
     job({ state: 'completed', data: { source: { ruleId: 'amount102', version: '0.9.0' } }, returnvalue: result() });
     await expect(s.run(50, user)).resolves.toMatchObject({ e2e: { ok: false, error: 'The last build is of amount102@0.9.0; run Build & Test for amount102@1.0.0 first.' } });
+
+    job({ state: 'completed', data: { source: { ruleId: 'amount102', version: '1.0.0', ...savedCode, ruleCode: 'export const rule = 0;' } }, returnvalue: result() });
+    await expect(s.run(50, user)).resolves.toMatchObject({ e2e: { ok: false, error: 'The rule code or its tests changed since the last build; run Build & Test first.' } });
 
     getRuleConfiguration.mockRejectedValueOnce(new Error('Configuration not found'));
     await expect(s.run(50, user)).rejects.toThrow('Rule config Amount102@1.0.0 was not found');

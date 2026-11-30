@@ -14,6 +14,15 @@ import { type ImageRegistry, loadImageRegistry, registryApiUrl, tenantRepository
 
 const DOCKERHUB_API = 'https://hub.docker.com/v2';
 
+const nextPage = (response: Response): string | undefined => {
+  const link = response.headers
+    .get('link')
+    ?.split(',')
+    .find((part) => /;\s*rel="?next"?\s*(;|$)/i.test(part));
+  const target = link && /<([^>]+)>/.exec(link)?.[1];
+  return target && response.url ? new URL(target, response.url).toString() : target;
+};
+
 @Injectable()
 export class DockerHubService implements OnModuleInit {
   private readonly logger = new Logger(DockerHubService.name);
@@ -153,7 +162,7 @@ export class DockerHubService implements OnModuleInit {
       throw new InternalServerErrorException(`Failed to fetch rules from ${this.registry.registry}`);
     }
     const { repositories } = (await response.json()) as { repositories?: string[] };
-    const next = /<([^>]+)>;\s*rel="next"/.exec(response.headers.get('link') ?? '')?.[1];
+    const next = nextPage(response);
     return [...(repositories ?? []), ...(next ? await this.fetchCatalogPage(next) : [])];
   }
 
@@ -181,7 +190,7 @@ export class DockerHubService implements OnModuleInit {
       throw new InternalServerErrorException(`Failed to fetch tags for rule "${ruleName}" from ${this.registry.registry}`);
     }
     const { tags } = (await response.json()) as { tags?: string[] | null };
-    const next = /<([^>]+)>;\s*rel="next"/.exec(response.headers.get('link') ?? '')?.[1];
+    const next = nextPage(response);
     return [...(tags ?? []), ...(next ? await this.fetchRegistryTagPage(ruleName, next) : [])];
   }
 

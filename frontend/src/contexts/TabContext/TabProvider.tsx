@@ -16,7 +16,7 @@ export const TabProvider = ({ children }: TabProviderProps) => {
     const user = extractData('user')
     const { isRulePipelineEnabled } = useFeatureFlags()
 
-    const [selectedTab, setSelectedTab] = useState<string>(tabFromUrl)
+    const [chosenTab, setSelectedTab] = useState<string>(tabFromUrl)
     const [enabledTabs, setEnabledTabs] = useState<string[]>([Tabs[0].value])
 
 
@@ -25,6 +25,7 @@ export const TabProvider = ({ children }: TabProviderProps) => {
         if (tab.value === 'history') return !isRulePipelineEnabled
         return true
     }), [user?.claims, isRulePipelineEnabled])
+    const selectedTab = filteredTabs.some((tab) => tab.value === chosenTab) ? chosenTab : filteredTabs[0].value
 
 
     const handleSetSelectedTab = useCallback((tab: string) => {

@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react';
+import { act, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import toast from 'react-hot-toast';
 
@@ -95,6 +95,20 @@ describe('RuleRuns', () => {
         expect(mockRun).toHaveBeenNthCalledWith(2, 24);
         expect(toast.success).toHaveBeenCalledWith('Rule: .x01 · Insufficient transaction history');
         expect(onRunPassed).toHaveBeenCalledTimes(2);
+    });
+
+    it('does not mark the rule simulated when its run finishes after a newer build or another rule was opened', async () => {
+        const onRunPassed = jest.fn();
+        let finish: (runs: unknown) => void = () => undefined;
+        mockRun.mockReturnValue({ unwrap: () => new Promise((resolve) => { finish = resolve; }) });
+        const { rerender } = render(<RuleRuns ruleId={24} build={build()} canRun onRunPassed={onRunPassed} />);
+
+        await userEvent.click(screen.getByRole('button', { name: /^Run$/ }));
+        rerender(<RuleRuns ruleId={24} build={build({ buildId: '13' })} canRun onRunPassed={onRunPassed} />);
+        await act(async () => { finish({ rule: ruleRun, e2e: e2eRun }); });
+
+        expect(toast.success).toHaveBeenCalledWith('Rule: .x01 · Insufficient transaction history');
+        expect(onRunPassed).not.toHaveBeenCalled();
     });
 
     it('reports the first failure and does not mark the rule simulated', async () => {

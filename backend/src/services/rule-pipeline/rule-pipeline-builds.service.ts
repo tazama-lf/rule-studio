@@ -101,14 +101,7 @@ export class RulePipelineBuildsService {
     this.assertEnabled();
     const rule = await this.rulesService.getRuleById(ruleDbId, user);
     const [name, version] = ruleConfigIdOf(ruleDbId, rule.rule_config_id);
-    const flow = await this.rulesService.getRuleFlow(String(ruleDbId), user, 'GET /rules/api/:ruleId/flow');
-    const source = {
-      ruleId: name.toLowerCase(),
-      version,
-      ruleCode: decode(flow.result.ts_file_base64_rule_builder, 'rule code'),
-      testCode: decode(flow.result.ts_file_base64_test_case, 'unit tests'),
-      tenantId: user.tenantId,
-    };
+    const source = { ruleId: name.toLowerCase(), version, ...(await this.savedCode(ruleDbId, user)), tenantId: user.tenantId };
     try {
       assertValidRuleSource(source);
     } catch (err) {
@@ -164,7 +157,7 @@ export class RulePipelineBuildsService {
     const started = Date.now();
     let runs: RuleRuns;
     try {
-      const build = await this.passedBuild(ruleDbId, target);
+      const build = await this.passedBuild(ruleDbId, target, user);
       runs = await this.testEnvs.run(target, pinnedImage(build.image), async (env) => await new RuleRunner(env).run(target));
     } catch (err) {
       const error = (err as Error).message;
@@ -177,9 +170,14 @@ export class RulePipelineBuildsService {
     return runs;
   }
 
-  private async passedBuild(ruleDbId: number, target: RuleTarget): Promise<RuleBuildView & { image: { ref: string; digest: string } }> {
-    const build = await this.latestOf(ruleDbId, target.tenantId);
-    if (build?.status !== 'passed' || !build.image?.digest) {
+  private async passedBuild(
+    ruleDbId: number,
+    target: RuleTarget,
+    user: AuthenticatedUser,
+  ): Promise<RuleBuildView & { image: { ref: string; digest: string } }> {
+    const job = await this.latestJobOf(ruleDbId, target.tenantId);
+    const build = job && (await this.view(job));
+    if (!job || build?.status !== 'passed' || !build.image?.digest) {
       throw new BadRequestException('There is no passed build with a pushed image to run; run Build & Test first.');
     }
     if (build.ruleId !== target.ruleId || build.version !== target.version) {
@@ -187,7 +185,19 @@ export class RulePipelineBuildsService {
         `The last build is of ${build.ruleId}@${build.version}; run Build & Test for ${target.ruleId}@${target.version} first.`,
       );
     }
+    const saved = await this.savedCode(ruleDbId, user);
+    if (job.data.source.ruleCode !== saved.ruleCode || job.data.source.testCode !== saved.testCode) {
+      throw new BadRequestException('The rule code or its tests changed since the last build; run Build & Test first.');
+    }
     return build as RuleBuildView & { image: { ref: string; digest: string } };
+  }
+
+  private async savedCode(ruleDbId: number, user: AuthenticatedUser): Promise<{ ruleCode: string; testCode: string }> {
+    const flow = await this.rulesService.getRuleFlow(String(ruleDbId), user, 'GET /rules/api/:ruleId/flow');
+    return {
+      ruleCode: decode(flow.result.ts_file_base64_rule_builder, 'rule code'),
+      testCode: decode(flow.result.ts_file_base64_test_case, 'unit tests'),
+    };
   }
 
   private runKey(ruleDbId: number, user: AuthenticatedUser): string {
@@ -195,12 +205,16 @@ export class RulePipelineBuildsService {
   }
 
   private async latestOf(ruleDbId: number, tenantId: string): Promise<RuleBuildView | undefined> {
+    const job = await this.latestJobOf(ruleDbId, tenantId);
+    return job ? await this.view(job) : undefined;
+  }
+
+  private async latestJobOf(ruleDbId: number, tenantId: string): Promise<BuildJob | undefined> {
     const jobs = await this.queue.getJobs(['active', 'waiting', 'delayed', 'completed', 'failed'], 0, 500);
-    const job = jobs
+    return jobs
       .filter((j) => j.data.ruleDbId === ruleDbId && tenantOf(j) === tenantId)
       .sort((a, b) => b.timestamp - a.timestamp)
       .at(0);
-    return job ? await this.view(job) : undefined;
   }
 
   private async target(ruleDbId: number, user: AuthenticatedUser): Promise<RuleTarget> {

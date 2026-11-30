@@ -164,14 +164,24 @@ describe('useSimulationController', () => {
             expect(renderHook(() => useSimulationController({})).result.current.values.ruleId).toBeUndefined();
         });
 
-        it('makes the rule ready for approval when a pipeline run passes', () => {
+        it('makes the rule ready for approval once a passing pipeline run is saved on it', async () => {
             const { result } = renderHook(() => useSimulationController({ data: mockData }));
             expect(result.current.values.sentForApproval).toBe(false);
 
-            act(() => { result.current.functions.handleRunPassed(); });
+            await act(async () => { result.current.functions.handleRunPassed(); });
 
-            expect(result.current.values.sentForApproval).toBe(true);
             expect(mockUpdateMetadata).toHaveBeenCalledWith({ id: 'rule-123', body: { metadata: { sync: false, test: true, deploy: true, simulation: true } } });
+            await waitFor(() => expect(result.current.values.sentForApproval).toBe(true));
+        });
+
+        it('stays not ready for approval and says so when the passing run cannot be saved', async () => {
+            mockUpdateMetadata.mockReturnValue({ unwrap: jest.fn().mockRejectedValue(new Error('admin-service down')) });
+            const { result } = renderHook(() => useSimulationController({ data: mockData }));
+
+            await act(async () => { result.current.functions.handleRunPassed(); });
+
+            expect(toast.error).toHaveBeenCalledWith('The passing run could not be saved on the rule; run it again');
+            expect(result.current.values.sentForApproval).toBe(false);
         });
 
         it('should extract data from props when provided', () => {

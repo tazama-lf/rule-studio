@@ -1,5 +1,6 @@
 import PlayArrowIcon from '@mui/icons-material/PlayArrow';
 import { Box, Chip } from "@mui/material";
+import { useEffect, useRef } from "react";
 import toast from "react-hot-toast";
 import Button from "../../../../components/Button";
 import { Text } from "../../../../components/Text";
@@ -96,12 +97,17 @@ const EvaluationResult = ({ run }: { run: RuleRun }) => {
 const RuleRuns = ({ ruleId, build, canRun, onRunPassed }: IRuleRuns) => {
     const { currentData: data } = useGetRuleRunsQuery(ruleId as number, { skip: !ruleId, refetchOnMountOrArgChange: true })
     const [runRule, { isLoading: running }] = useRunRuleMutation()
+    const shown = useRef({ ruleId, buildId: build?.buildId })
+    useEffect(() => {
+        shown.current = { ruleId, buildId: build?.buildId }
+    })
 
     if (!ruleId || !data) return null
     const digest = build?.status === 'passed' ? build.image?.digest : undefined
     const { rule, e2e } = data
 
     const handleRun = () => {
+        const tested = { ruleId, buildId: build?.buildId }
         void runRule(ruleId).unwrap()
             .then((runs) => {
                 const failed = [runs.e2e, runs.rule].find((run) => !run?.ok)
@@ -110,7 +116,7 @@ const RuleRuns = ({ ruleId, build, canRun, onRunPassed }: IRuleRuns) => {
                     return
                 }
                 toast.success(`Rule: ${describeResult(runs.rule?.result, runs.rule?.reason)}`)
-                onRunPassed?.()
+                if (shown.current.ruleId === tested.ruleId && shown.current.buildId === tested.buildId) onRunPassed?.()
             })
             .catch((err: unknown) => toast.error(errorOf(err, 'The run could not start')))
     }

@@ -88,6 +88,11 @@ describe('TabProvider', () => {
     expect(screen.getByTestId('tab-history')).toBeInTheDocument();
   });
 
+  it('opens the first tab when the tab in the link is hidden', () => {
+    renderWithRouter(<TabProvider><TestComponent /></TabProvider>, '/?tab=history');
+    expect(screen.getByTestId('selected-tab')).toHaveTextContent('tab1');
+  });
+
   describe('Basic Rendering', () => {
     it('should render children correctly', () => {
       renderWithRouter(
