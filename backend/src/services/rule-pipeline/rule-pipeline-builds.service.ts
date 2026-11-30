@@ -147,9 +147,12 @@ export class RulePipelineBuildsService {
 
   async package(buildId: string, user: AuthenticatedUser): Promise<{ file: string; integrity: string; data: Buffer }> {
     this.assertEnabled();
-    const result = resultOf(await this.job(buildId, user));
-    if (!result?.packageTgz || !result.build.package) throw new NotFoundException(`Build ${buildId} produced no package`);
-    return { file: result.build.package.file, integrity: result.build.package.integrity, data: Buffer.from(result.packageTgz, 'base64') };
+    const job = await this.job(buildId, user);
+    const progress = job.progress as RuleBuildProgress | undefined;
+    const info = resultOf(job)?.build.package ?? progress?.package;
+    const tgz = resultOf(job)?.packageTgz ?? progress?.packageTgz;
+    if (!info || !tgz) throw new NotFoundException(`Build ${buildId} produced no package`);
+    return { file: info.file, integrity: info.integrity, data: Buffer.from(tgz, 'base64') };
   }
 
   async testEnv(ruleDbId: number, user: AuthenticatedUser): Promise<RuleTestEnvView> {
@@ -267,7 +270,14 @@ export class RulePipelineBuildsService {
     };
     if (state === 'active') {
       const progress = job.progress as RuleBuildProgress | undefined;
-      return { ...base, status: 'running', stage: progress?.stage, tests: progress?.tests, hasReport: Boolean(progress?.reportHtml) };
+      return {
+        ...base,
+        status: 'running',
+        stage: progress?.stage,
+        tests: progress?.tests,
+        package: progress?.package,
+        hasReport: Boolean(progress?.reportHtml),
+      };
     }
     if (state === 'failed') return { ...base, status: 'error', error: job.failedReason };
     if (state !== 'completed' || !result) return base;

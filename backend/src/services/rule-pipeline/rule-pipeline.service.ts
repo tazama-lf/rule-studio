@@ -16,6 +16,7 @@ export type { RuleSource } from './rule-workspace';
 export interface RuleBuildOptions {
   onStage?: (stage: string) => void;
   onTests?: (tests: UnitTestSummary, reportHtml?: string) => void;
+  onPackage?: (rulePackage: RulePackage) => void;
 }
 
 export interface UnitTestSummary {
@@ -124,6 +125,7 @@ export class RulePipelineService {
         return await this.pack(container, tag, step);
       });
       result.package = rulePackage;
+      options.onPackage?.(rulePackage);
       if (!image.build) return result;
 
       await timed('assemble', async () => {

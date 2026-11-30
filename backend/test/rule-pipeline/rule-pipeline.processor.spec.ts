@@ -3,7 +3,12 @@ import { loadArtifactProfile } from '../../src/services/rule-pipeline/artifact-p
 import type { RuleBuildJobData } from '../../src/services/rule-pipeline/rule-pipeline.types';
 import type { RuleTestEnvs } from '../../src/services/rule-pipeline/rule-test-env';
 
-const mockBuild = jest.fn<(source: unknown, options: { onStage?: (s: string) => void; onTests?: (tests: unknown, html?: string) => void }) => Promise<unknown>>();
+const mockBuild = jest.fn<
+  (
+    source: unknown,
+    options: { onStage?: (s: string) => void; onTests?: (tests: unknown, html?: string) => void; onPackage?: (rulePackage: unknown) => void },
+  ) => Promise<unknown>
+>();
 jest.mock('../../src/services/rule-pipeline/rule-pipeline.service', () => ({
   ...jest.requireActual<object>('../../src/services/rule-pipeline/rule-pipeline.service'),
   RulePipelineService: jest.fn().mockImplementation(() => ({ build: mockBuild })),
@@ -48,11 +53,13 @@ describe('RulePipelineProcessor', () => {
       options.onStage?.('test');
       options.onTests?.(built.tests, '<html/>');
       options.onStage?.('package');
+      options.onPackage?.(built.package);
+      options.onStage?.('image');
       return built;
     });
   });
 
-  it('stores the package as base64 next to the build and reports stages, with the tests and report once they ran', async () => {
+  it('stores the package as base64 next to the build and reports stages, with the tests, report and package once they exist', async () => {
     const { job, progress } = fakeJob();
 
     const result = await processor().process(job as never);
@@ -65,6 +72,8 @@ describe('RulePipelineProcessor', () => {
       { stage: 'test' },
       { stage: 'test', tests: built.tests, reportHtml: '<html/>' },
       { stage: 'package', tests: built.tests, reportHtml: '<html/>' },
+      { stage: 'package', tests: built.tests, reportHtml: '<html/>', package: result.build.package, packageTgz: result.packageTgz },
+      { stage: 'image', tests: built.tests, reportHtml: '<html/>', package: result.build.package, packageTgz: result.packageTgz },
     ]);
     expect(stopAllOfRule).toHaveBeenCalledWith({ ruleId: '903', tenantId: 'DEFAULT' });
   });

@@ -2,7 +2,7 @@ import { OnWorkerEvent, Processor, WorkerHost } from '@nestjs/bullmq';
 import { Inject, Logger } from '@nestjs/common';
 import type { Job } from 'bullmq';
 import type { ArtifactProfile } from './artifact-profile';
-import { RuleBuildError, type RuleBuildResult, RulePipelineService } from './rule-pipeline.service';
+import { RuleBuildError, type RuleBuildResult, type RulePackage, RulePipelineService } from './rule-pipeline.service';
 import {
   ARTIFACT_PROFILE,
   RULE_PIPELINE_QUEUE,
@@ -11,6 +11,8 @@ import {
   type RuleBuildProgress,
 } from './rule-pipeline.types';
 import { RuleTestEnvs } from './rule-test-env';
+
+const packageInfo = ({ file, integrity, shasum, size }: RulePackage): Omit<RulePackage, 'tgz'> => ({ file, integrity, shasum, size });
 
 @Processor(RULE_PIPELINE_QUEUE, { concurrency: 1 })
 export class RulePipelineProcessor extends WorkerHost {
@@ -47,6 +49,9 @@ export class RulePipelineProcessor extends WorkerHost {
         onTests: (tests, reportHtml) => {
           report({ tests, reportHtml });
         },
+        onPackage: (rulePackage) => {
+          report({ package: packageInfo(rulePackage), packageTgz: rulePackage.tgz.toString('base64') });
+        },
       });
     } catch (err) {
       if (!(err instanceof RuleBuildError)) throw err;
@@ -63,12 +68,7 @@ export class RulePipelineProcessor extends WorkerHost {
     return {
       build: {
         ...build,
-        package: rulePackage && {
-          file: rulePackage.file,
-          integrity: rulePackage.integrity,
-          shasum: rulePackage.shasum,
-          size: rulePackage.size,
-        },
+        package: rulePackage && packageInfo(rulePackage),
       },
       reportHtml,
       packageTgz: rulePackage?.tgz.toString('base64'),

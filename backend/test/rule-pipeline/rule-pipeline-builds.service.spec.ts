@@ -146,14 +146,17 @@ describe('RulePipelineBuildsService', () => {
     await expect(service().get('2', user)).resolves.toMatchObject({ status: 'error', error: '[rule-amount102@1.0.0] npm ci failed (exit 1)' });
   });
 
-  it('offers the tests and the report of a running build as soon as the tests ran', async () => {
+  it('offers the tests, the report and the package of a running build as soon as they exist', async () => {
     const tests = { total: 13, passed: 13, failed: 0, success: true, coverageThresholdMet: true };
-    job({ state: 'active', progress: { stage: 'image', tests, reportHtml: '<html>early</html>' } });
+    const pkg = { file: 'tazama-lf-rule-amount102-1.0.0.tgz', integrity: 'sha512-abc', shasum: 'def', size: 3 };
+    job({ state: 'active', progress: { stage: 'image', tests, reportHtml: '<html>early</html>', package: pkg, packageTgz: b64('tgz') } });
 
     const view = await service().get('1', user);
-    expect(view).toMatchObject({ status: 'running', stage: 'image', tests, hasReport: true });
+    expect(view).toMatchObject({ status: 'running', stage: 'image', tests, package: pkg, hasReport: true });
     expect(JSON.stringify(view)).not.toContain('<html>');
+    expect(JSON.stringify(view)).not.toContain(b64('tgz'));
     await expect(service().report('1', user)).resolves.toBe('<html>early</html>');
+    await expect(service().package('1', user)).resolves.toEqual({ file: pkg.file, integrity: pkg.integrity, data: Buffer.from('tgz') });
   });
 
   it('marks completed builds passed or failed (tests), without the package bytes', async () => {

@@ -100,4 +100,12 @@ describe('RulePipeline', () => {
         expect(functions.handleReport).toHaveBeenCalled();
         expect(screen.queryByText('Download Package')).not.toBeInTheDocument();
     });
+
+    it('offers the package as soon as it is built, while the image is still being made', async () => {
+        setup({ running: true, build: build({ status: 'running', stage: 'image', durationsMs: undefined, image: undefined, gitRepo: undefined }) });
+
+        expect(screen.getByText('tazama-lf-rule-amount102-1.0.0.tgz')).toBeInTheDocument();
+        await userEvent.click(screen.getByText('Download Package'));
+        expect(functions.handleDownload).toHaveBeenCalled();
+    });
 });

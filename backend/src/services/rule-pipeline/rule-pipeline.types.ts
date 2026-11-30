@@ -81,6 +81,8 @@ export interface RuleBuildProgress {
   stage: string;
   tests?: RuleBuildResult['tests'];
   reportHtml?: string;
+  package?: Omit<RulePackage, 'tgz'>;
+  packageTgz?: string;
 }
 
 export type RuleBuildStatus = 'queued' | 'running' | 'passed' | 'failed' | 'error';

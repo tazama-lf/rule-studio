@@ -148,10 +148,12 @@ describe('RulePipelineService', () => {
     expect(mockStop).toHaveBeenCalled();
   });
 
-  it('stops after the package when no image is wanted', async () => {
-    const result = await new RulePipelineService(profile({ RULE_IMAGE_BUILD: 'false' })).build(source);
+  it('stops after the package when no image is wanted, and hands the package over as soon as it exists', async () => {
+    const onPackage = jest.fn();
+    const result = await new RulePipelineService(profile({ RULE_IMAGE_BUILD: 'false' })).build(source, { onPackage });
 
     expect(result.package?.integrity).toBe(integrity);
+    expect(onPackage).toHaveBeenCalledWith(result.package);
     expect(result.image).toBeUndefined();
     expect(commands().some((c) => c.includes('cd /exec'))).toBe(false);
     expect(mockBuildImage).not.toHaveBeenCalled();
