@@ -181,10 +181,12 @@ const mockGetFlowQueryReturn = {
     error: null,
 };
 
+const mockRefetchGlobalVariables = jest.fn();
 const mockGetGlobalVariablesQueryReturn = {
     data: null,
     isLoading: false,
     error: null,
+    refetch: mockRefetchGlobalVariables,
 };
 
 const mockSaveFlowFn = jest.fn(() => ({
@@ -613,6 +615,24 @@ describe('TestCaseGenerateWithValidation (test-case-generate page)', () => {
     // Reset Flow
     // -------------------------------------------------------
     describe('Reset Flow', () => {
+        beforeEach(() => {
+            mockUseGetGlobalVariablesQuery.mockReturnValue({
+                ...mockGetGlobalVariablesQueryReturn,
+                data: { RuleConfig: { id: '902@4.0.0' } },
+            } as unknown as typeof mockGetGlobalVariablesQueryReturn);
+        });
+
+        it('should not reset before the rule config has loaded, and should load it again', async () => {
+            mockUseGetGlobalVariablesQuery.mockReturnValue(mockGetGlobalVariablesQueryReturn);
+            render(<TestCaseGenerateWithValidation />);
+            await user.click(screen.getByTestId('reset-btn'));
+            await user.click(screen.getByText('Yes, Reset'));
+
+            expect(toast.error).toHaveBeenCalledWith("The rule's config has not loaded yet; try Reset again");
+            expect(mockRefetchGlobalVariables).toHaveBeenCalled();
+            expect(mockSaveFlowFn).not.toHaveBeenCalled();
+        });
+
         it('should open reset confirmation dialog when reset button is clicked', async () => {
             render(<TestCaseGenerateWithValidation />);
             await user.click(screen.getByTestId('reset-btn'));

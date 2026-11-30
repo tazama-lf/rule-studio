@@ -28,7 +28,7 @@ const TestCaseGenerate: React.FC<TestCaseGenerateProps> = ({ viewOnly = false })
   const { ruleId } = useParams<{ ruleId: string }>();
 
   const { data: nodesData, isLoading: isLoadingNodes, error: nodesError } = useGetNodesQuery('test_case_generation');
-  const { data: globalVariablesData } = useGetGlobalVariablesQuery(ruleId || '', {
+  const { data: globalVariablesData, refetch: refetchGlobalVariables } = useGetGlobalVariablesQuery(ruleId || '', {
     skip: !ruleId,
   });
   const { data: flowData } = useGetFlowQuery(
@@ -171,11 +171,16 @@ const TestCaseGenerate: React.FC<TestCaseGenerateProps> = ({ viewOnly = false })
       toast.error('Rule ID not found');
       return;
     }
+    if (!globalVariablesData) {
+      void refetchGlobalVariables();
+      toast.error("The rule's config has not loaded yet; try Reset again");
+      return;
+    }
 
     try {
       await saveFlow({
         ruleId,
-        flowData: defaultTestFlow(globalVariablesData as RuleGlobals | undefined),
+        flowData: defaultTestFlow(globalVariablesData as RuleGlobals),
         category: 'test_case_generation',
       }).unwrap().then((res) => {
         if (res) {
@@ -206,7 +211,7 @@ const TestCaseGenerate: React.FC<TestCaseGenerateProps> = ({ viewOnly = false })
       const errorMessage = error instanceof Error ? error.message : 'Failed to reset test case flow';
       toast.error(errorMessage);
     }
-  }, [ruleId, saveFlow, update, globalVariablesData]);
+  }, [ruleId, saveFlow, update, globalVariablesData, refetchGlobalVariables]);
 
   const handleNodeSelect = useCallback((node: Node | null) => {
     if (node?.data.nodeType === 'Start' || node?.data.nodeType === 'End') {
