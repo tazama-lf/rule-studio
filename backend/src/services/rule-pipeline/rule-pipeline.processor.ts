@@ -54,7 +54,11 @@ export class RulePipelineProcessor extends WorkerHost {
       built = err.partial;
       failure = { error: err.message, failedStage: err.stage };
     }
-    if (!failure && built.tests.success) await this.testEnvs.stopRule({ ruleId: source.ruleId, tenantId: source.tenantId ?? 'DEFAULT' });
+    if (!failure && built.tests.success) {
+      await this.testEnvs.stopAllOfRule({ ruleId: source.ruleId, tenantId: source.tenantId ?? 'DEFAULT' }).catch((err: unknown) => {
+        this.logger.warn(`Stopping the test environments of rule-${source.ruleId} failed: ${(err as Error).message}`);
+      });
+    }
     const { package: rulePackage, reportHtml, ...build } = built;
     return {
       build: {

@@ -7,7 +7,7 @@ import { User } from '../../decorators/user.decorator';
 import { TazamaAuthGuard } from '../../guards/tazama-auth.guard';
 import type { AuthenticatedUser } from '../auth/auth.types';
 import { RulePipelineBuildsService } from './rule-pipeline-builds.service';
-import type { RuleBuildView, RuleDeploymentStatus, RuleDeployResult, RulePipelineConfigView, RuleRunResult } from './rule-pipeline.types';
+import type { RuleBuildView, RulePipelineConfigView, RuleRunResult, RuleTestEnvView } from './rule-pipeline.types';
 
 @ApiTags('Rule Pipeline')
 @ApiBearerAuth('JWT-auth')
@@ -42,28 +42,15 @@ export class RulePipelineController {
     return await this.builds.start(id, user);
   }
 
-  @Get('/rules/:id/deployment')
+  @Get('/rules/:id/test-env')
   @RequireAnyClaims(TazamaClaims.EDITOR, TazamaClaims.APPROVER, TazamaClaims.PUBLISHER)
   @ApiParam({ name: 'id', description: 'Numeric rule ID', example: 50, type: 'number' })
   @ApiOperation({
-    summary: 'Deployed rule',
-    description: 'Whether the rule runs on Tazama, which version, its test environment, and the latest result of each kind of run.',
+    summary: 'Test environment of the rule',
+    description: 'Whether the test environment of the rule runs, and the latest result of each kind of run.',
   })
-  async deployment(@Param('id', ParseIntPipe) id: number, @User() user: AuthenticatedUser): Promise<RuleDeploymentStatus> {
-    return await this.builds.deployment(id, user);
-  }
-
-  @Post('/rules/:id/deployment')
-  @HttpCode(200)
-  @Audit()
-  @RequireAnyClaims(TazamaClaims.EDITOR)
-  @ApiParam({ name: 'id', description: 'Numeric rule ID', example: 50, type: 'number' })
-  @ApiOperation({
-    summary: 'Deploy the rule to Tazama',
-    description: 'Runs the image of the latest passed build in the Tazama network and adds the rule to the active network map.',
-  })
-  async deploy(@Param('id', ParseIntPipe) id: number, @User() user: AuthenticatedUser): Promise<RuleDeployResult> {
-    return await this.builds.deploy(id, user);
+  async testEnv(@Param('id', ParseIntPipe) id: number, @User() user: AuthenticatedUser): Promise<RuleTestEnvView> {
+    return await this.builds.testEnv(id, user);
   }
 
   @Post('/rules/:id/runs/rule')
@@ -112,15 +99,15 @@ export class RulePipelineController {
     summary: 'Latest build of a rule',
     description: '`build` is null when the rule has not been built (or its result expired).',
   })
-  async latest(@Param('id', ParseIntPipe) id: number): Promise<{ build: RuleBuildView | null }> {
-    return { build: (await this.builds.latest(id)) ?? null };
+  async latest(@Param('id', ParseIntPipe) id: number, @User() user: AuthenticatedUser): Promise<{ build: RuleBuildView | null }> {
+    return { build: (await this.builds.latest(id, user)) ?? null };
   }
 
   @Get('/builds/:buildId')
   @RequireAnyClaims(TazamaClaims.EDITOR, TazamaClaims.APPROVER, TazamaClaims.PUBLISHER)
   @ApiOperation({ summary: 'Build status and results' })
-  async get(@Param('buildId') buildId: string): Promise<RuleBuildView> {
-    return await this.builds.get(buildId);
+  async get(@Param('buildId') buildId: string, @User() user: AuthenticatedUser): Promise<RuleBuildView> {
+    return await this.builds.get(buildId, user);
   }
 
   @Get('/builds/:buildId/report')
@@ -128,16 +115,20 @@ export class RulePipelineController {
   @RequireAnyClaims(TazamaClaims.EDITOR, TazamaClaims.APPROVER, TazamaClaims.PUBLISHER)
   @ApiProduces('text/html')
   @ApiOperation({ summary: 'HTML unit test report of a build' })
-  async report(@Param('buildId') buildId: string): Promise<string> {
-    return await this.builds.report(buildId);
+  async report(@Param('buildId') buildId: string, @User() user: AuthenticatedUser): Promise<string> {
+    return await this.builds.report(buildId, user);
   }
 
   @Get('/builds/:buildId/package')
   @RequireAnyClaims(TazamaClaims.EDITOR, TazamaClaims.APPROVER, TazamaClaims.PUBLISHER)
   @ApiProduces('application/gzip')
   @ApiOperation({ summary: 'Download the rule package (.tgz)', description: 'Its SHA-512 is in the X-Package-Integrity header.' })
-  async package(@Param('buildId') buildId: string, @Res({ passthrough: true }) res: Response): Promise<StreamableFile> {
-    const pkg = await this.builds.package(buildId);
+  async package(
+    @Param('buildId') buildId: string,
+    @User() user: AuthenticatedUser,
+    @Res({ passthrough: true }) res: Response,
+  ): Promise<StreamableFile> {
+    const pkg = await this.builds.package(buildId, user);
     res.setHeader('X-Package-Integrity', pkg.integrity);
     return new StreamableFile(pkg.data, {
       type: 'application/gzip',

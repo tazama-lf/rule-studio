@@ -1,15 +1,15 @@
-import CloudUploadIcon from '@mui/icons-material/CloudUpload';
 import PlayArrowIcon from '@mui/icons-material/PlayArrow';
 import StopIcon from '@mui/icons-material/Stop';
 import SwapHorizIcon from '@mui/icons-material/SwapHoriz';
-import { Alert, Box, Chip } from "@mui/material";
+import { Box, Chip } from "@mui/material";
+import { useEffect } from "react";
 import toast from "react-hot-toast";
 import Button from "../../../../components/Button";
 import { Text } from "../../../../components/Text";
-import { useDeployRuleMutation, useGetRuleDeploymentQuery, useRunEndToEndMutation, useRunRuleMutation, useStopTestEnvMutation, type RuleBuild, type RuleDeployment, type RuleResult, type RuleRun, type RuleTestEnv } from "../../../../redux/Api/RulePipeline";
+import { useGetRuleTestEnvQuery, useRunEndToEndMutation, useRunRuleMutation, useStopTestEnvMutation, type RuleBuild, type RuleResult, type RuleRun, type RuleTestEnv } from "../../../../redux/Api/RulePipeline";
 import { describeResult, formatDuration } from "./useRulePipelineController";
 
-interface IDeployedRule {
+interface IRuleRuns {
     ruleId?: number
     build?: RuleBuild
     canRun: boolean
@@ -20,26 +20,6 @@ type ChipColor = 'success' | 'info' | 'warning' | 'error' | 'default'
 const Mono = ({ children }: { children: React.ReactNode }) => (
     <Text size={'sub'} color="black" sx={{ fontFamily: 'monospace', wordBreak: 'break-all' }}>{children}</Text>
 )
-
-const CONTAINER_STATE: Record<NonNullable<RuleDeployment['state']>, { label: string; color: ChipColor }> = {
-    deployed: { label: 'Deployed', color: 'success' },
-    starting: { label: 'Starting', color: 'info' },
-    restarting: { label: 'Restarting', color: 'error' },
-    stopped: { label: 'Stopped', color: 'error' },
-}
-
-const stateOf = (deployment: RuleDeployment): { label: string; color: ChipColor } => {
-    if (!deployment.deployed) return { label: 'Not deployed', color: 'default' }
-    if (!deployment.current) return { label: `Runs ${deployment.rule ?? 'another version'}`, color: 'warning' }
-    return CONTAINER_STATE[deployment.state ?? 'stopped']
-}
-
-const detailsOf = (deployment: RuleDeployment): string => [
-    `${deployment.container ?? ''} on ${deployment.network ?? ''}`,
-    deployment.state === 'deployed' && deployment.startedAt ? `connected to NATS, up since ${new Date(deployment.startedAt).toLocaleString()}` : '',
-    deployment.state === 'stopped' ? `exited with code ${deployment.exitCode ?? '?'}` : '',
-    deployment.restarts ? `${deployment.restarts} restarts` : '',
-].filter(Boolean).join(' · ')
 
 const TEST_ENV_STATE: Record<RuleTestEnv['state'], { label: string; color: ChipColor }> = {
     starting: { label: 'Starting', color: 'info' },
@@ -134,30 +114,24 @@ const EvaluationResult = ({ run }: { run: RuleRun }) => {
     )
 }
 
-const DeployedRule = ({ ruleId, build, canRun }: IDeployedRule) => {
-    const { data: deployment } = useGetRuleDeploymentQuery(ruleId as number, { skip: !ruleId, refetchOnMountOrArgChange: true })
-    const [deployRule, { isLoading: deploying, data: deployed }] = useDeployRuleMutation()
+const RuleRuns = ({ ruleId, build, canRun }: IRuleRuns) => {
+    const { data, refetch } = useGetRuleTestEnvQuery(ruleId as number, { skip: !ruleId, refetchOnMountOrArgChange: true })
     const [runRule, { isLoading: runningRule }] = useRunRuleMutation()
     const [runEndToEnd, { isLoading: runningEndToEnd }] = useRunEndToEndMutation()
     const [stopTestEnv, { isLoading: stopping }] = useStopTestEnvMutation()
 
-    if (!ruleId || !deployment) return null
-    const state = stateOf(deployment)
-    const busy = deploying || runningRule || runningEndToEnd || stopping
-    const digest = build?.status === 'passed' ? build.image?.digest : undefined
-    const upToDate = deployment.state === 'deployed' && Boolean(deployment.current && digest && deployment.image?.endsWith(digest))
-    const { rule, e2e } = deployment.runs ?? {}
-    const { testEnv } = deployment
-    const starting = (runningRule || runningEndToEnd) && testEnv?.state !== 'running'
+    const envExists = Boolean(data?.testEnv)
+    useEffect(() => {
+        if (!envExists) return
+        const timer = setInterval(() => { void refetch() }, 30_000)
+        return () => clearInterval(timer)
+    }, [envExists, refetch])
 
-    const handleDeploy = () => {
-        void deployRule(ruleId).unwrap()
-            .then((result) => {
-                if (result.ok) toast.success(`Deployed to ${result.container ?? 'Tazama'}`)
-                else toast.error('Deployment failed')
-            })
-            .catch((err: unknown) => toast.error(errorOf(err, 'The deployment could not start')))
-    }
+    if (!ruleId || !data) return null
+    const busy = runningRule || runningEndToEnd || stopping
+    const digest = build?.status === 'passed' ? build.image?.digest : undefined
+    const { testEnv, runs: { rule, e2e } } = data
+    const starting = (runningRule || runningEndToEnd) && testEnv?.state !== 'running'
 
     const handleStop = () => {
         void stopTestEnv(ruleId).unwrap()
@@ -172,32 +146,12 @@ const DeployedRule = ({ ruleId, build, canRun }: IDeployedRule) => {
 
     return (
         <Box mt={3} p={2} border={'1px solid'} borderColor={'static.border'} borderRadius={2}>
-            <Box display={'flex'} justifyContent={'space-between'} alignItems={'center'} flexWrap={'wrap'} gap={1} mb={1}>
-                <Box display={'flex'} alignItems={'center'} gap={1.5}>
-                    <Text size={'main'} color="black">Deploy & Run</Text>
-                    {deployment.enabled && <Chip size="small" label={state.label} color={state.color} />}
-                </Box>
-                {deployment.deployed && <Text size={'sub'} color="text.ternary">{detailsOf(deployment)}</Text>}
-            </Box>
-            {deployment.deployed && deployment.image && <Mono>{deployment.image}</Mono>}
+            <Text size={'main'} color="black">Spin up environment & Run</Text>
             {testEnv && <TestEnvironment testEnv={testEnv} />}
 
             {canRun &&
                 <>
                     <Box display={'flex'} flexWrap={'wrap'} alignItems={'center'} gap={2} mt={2}>
-                        {deployment.enabled &&
-                            <Button
-                                height="40px"
-                                width="200px"
-                                type="secondary"
-                                size="md"
-                                text={upToDate ? "Redeploy" : "Deploy to Tazama"}
-                                Icon={CloudUploadIcon}
-                                loading={deploying}
-                                disabled={busy || !digest}
-                                onClick={handleDeploy}
-                            />
-                        }
                         <Button
                             height="40px"
                             width="150px"
@@ -237,7 +191,6 @@ const DeployedRule = ({ ruleId, build, canRun }: IDeployedRule) => {
                     <Text size={'sub'} color="text.ternary" sx={{ mt: 1 }}>{hintOf(digest, testEnv, starting)}</Text>
                 </>
             }
-            {deployed?.ok === false && <Alert severity="error" sx={{ mt: 2 }}>Deployment failed: {deployed.error}</Alert>}
 
             {(rule || e2e) &&
                 <Box mt={2} display={'grid'} gridTemplateColumns={{ xs: '1fr', md: '1fr 1fr' }} gap={2} alignItems={'start'}>
@@ -249,4 +202,4 @@ const DeployedRule = ({ ruleId, build, canRun }: IDeployedRule) => {
     )
 }
 
-export default DeployedRule
+export default RuleRuns

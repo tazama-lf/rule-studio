@@ -18,7 +18,7 @@ jest.mock('../../../../../src/redux/Api/RulePipeline', () => ({
     useGetRuleBuildQuery: (...args: unknown[]) => mockGetBuild(...args),
 }));
 
-import useRulePipelineController, { describeConfig, describeResult, describeStatus, formatDuration, STAGES, stageState } from '../../../../../src/pages/RuleEditor/Simulation/RulePipeline/useRulePipelineController';
+import useRulePipelineController, { describeConfig, describeResult, describeStatus, formatDuration, STAGES, stageState, withBackendHost } from '../../../../../src/pages/RuleEditor/Simulation/RulePipeline/useRulePipelineController';
 import type { RuleBuild, RulePipelineConfig } from '../../../../../src/redux/Api/RulePipeline';
 
 const config: RulePipelineConfig = {
@@ -26,7 +26,6 @@ const config: RulePipelineConfig = {
     npm: { source: 'mirror', registry: 'http://verdaccio:4873' },
     image: { build: true, registry: 'localhost:5055', namespace: 'tazama' },
     git: { kind: 'gitea', url: 'http://gitea:3000', owner: 'tazama-rules', branch: 'staging' },
-    deploy: { enabled: true, network: 'tazama-core_default' },
 };
 
 const build = (over: Partial<RuleBuild> = {}): RuleBuild => ({
@@ -40,13 +39,20 @@ const build = (over: Partial<RuleBuild> = {}): RuleBuild => ({
 });
 
 describe('describeConfig', () => {
-    it('summarises each store and where rules deploy, including when one is not used', () => {
-        expect(describeConfig(config)).toEqual(['npm: http://verdaccio:4873', 'image: localhost:5055/tazama', 'git: gitea tazama-rules (staging)', 'deploy: tazama-core_default']);
+    it('summarises each store, including when one is not used', () => {
+        expect(describeConfig(config)).toEqual(['npm: http://verdaccio:4873', 'image: api:5055/tazama', 'git: gitea tazama-rules (staging)']);
         expect(describeConfig({ ...config, npm: { source: 'offline', cache: '/data/npm-cache' } })[0]).toBe('npm: offline cache');
         expect(describeConfig({ ...config, npm: { source: 'public' } })[0]).toBe('npm: npmjs + GitHub Packages');
-        expect(describeConfig({ ...config, image: { ...config.image, build: false }, git: { kind: 'none' }, deploy: { enabled: false } }).slice(1))
-            .toEqual(['image: off (package only)', 'git: off', 'deploy: off']);
+        expect(describeConfig({ ...config, image: { ...config.image, build: false }, git: { kind: 'none' } }).slice(1))
+            .toEqual(['image: off (package only)', 'git: off']);
         expect(describeConfig(undefined)).toEqual([]);
+    });
+
+    it("shows the backend's local addresses with the host the browser reaches the backend at", () => {
+        expect(describeConfig({ ...config, npm: { source: 'mirror', registry: 'http://host.docker.internal:4873' } })[0]).toBe('npm: http://api:4873');
+        expect(withBackendHost('localhost:5055/tazama/rule-902:4.0.0', 'studio.example.org')).toBe('studio.example.org:5055/tazama/rule-902:4.0.0');
+        expect(withBackendHost('127.0.0.1:5055/tazama', 'studio.example.org')).toBe('studio.example.org:5055/tazama');
+        expect(withBackendHost('harbor.corp/tazama', 'studio.example.org')).toBe('harbor.corp/tazama');
     });
 });
 
@@ -112,7 +118,7 @@ describe('useRulePipelineController', () => {
 
         expect(mockGetBuild).toHaveBeenLastCalledWith('7', { skip: false, pollingInterval: 0 });
         expect(result.current.values.build?.buildId).toBe('7');
-        expect(result.current.values.chips).toHaveLength(4);
+        expect(result.current.values.chips).toHaveLength(3);
     });
 
     it('starts a build and polls it until it finishes, then says how it went', async () => {
@@ -135,6 +141,30 @@ describe('useRulePipelineController', () => {
         rerender();
         expect(toast.success).toHaveBeenCalledWith('All tests passed and every requested step worked.');
         expect(mockGetBuild).toHaveBeenLastCalledWith('8', { skip: false, pollingInterval: 0 });
+    });
+
+    it('follows the latest build of the rule instead of keeping a cached one', () => {
+        mockLatest = { build: build({ buildId: '7' }) };
+        mockGetBuild.mockImplementation((id: string) => ({ data: id ? build({ buildId: id }) : undefined }));
+        const { result, rerender } = renderHook(() => useRulePipelineController({ ruleId: 50, canBuild: true }));
+        expect(result.current.values.build?.buildId).toBe('7');
+
+        mockLatest = { build: build({ buildId: '8' }) };
+        rerender();
+        expect(result.current.values.build?.buildId).toBe('8');
+    });
+
+    it("shows the other rule's latest build when the rule changes, without reporting the build it leaves", async () => {
+        mockStart.mockReturnValue({ unwrap: () => Promise.resolve(build({ buildId: '8', status: 'queued' })) });
+        mockGetBuild.mockImplementation((id: string) => ({ data: id === '8' ? build({ buildId: '8', status: 'running' }) : id ? build({ buildId: id }) : undefined }));
+        const { result, rerender } = renderHook(({ ruleId }) => useRulePipelineController({ ruleId, canBuild: true }), { initialProps: { ruleId: 50 } });
+        await act(async () => { await result.current.functions.handleBuild(); });
+        expect(result.current.values.build?.buildId).toBe('8');
+
+        mockLatest = { build: build({ buildId: '9', ruleDbId: 51 }) };
+        rerender({ ruleId: 51 });
+        expect(result.current.values.build?.buildId).toBe('9');
+        expect(toast.success).not.toHaveBeenCalled();
     });
 
     it('opens the report and downloads the package with the user token', async () => {

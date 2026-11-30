@@ -9,8 +9,8 @@ import Button from "../../../../components/Button";
 import { Text } from "../../../../components/Text";
 import Section from "../../../../components/Wrappers/Section";
 import type { RuleBuild } from "../../../../redux/Api/RulePipeline";
-import DeployedRule from "./DeployedRule";
-import useRulePipelineController, { describeProblem, describeStatus, formatDuration, STAGES, stageState, type IRulePipeline, type StageState } from "./useRulePipelineController";
+import RuleRuns from "./RuleRuns";
+import useRulePipelineController, { describeProblem, describeStatus, formatDuration, STAGES, stageState, withBackendHost, type IRulePipeline, type StageState } from "./useRulePipelineController";
 
 const Row = ({ label, children }: { label: string; children: React.ReactNode }) => (
     <Box display={'flex'} gap={2} py={1} borderTop={'1px solid'} borderColor={'static.border'}>
@@ -124,7 +124,7 @@ const BuildResult = ({ build, onReport, onDownload }: { build: RuleBuild; onRepo
                     }
                     {build.image &&
                         <Row label="Image">
-                            <Mono>{build.image.ref}</Mono>
+                            <Mono>{withBackendHost(build.image.ref)}</Mono>
                             {build.image.digest && <Mono>digest {build.image.digest}</Mono>}
                         </Row>
                     }
@@ -153,7 +153,7 @@ const RulePipeline = (props: IRulePipeline) => {
     return (
         <Section
             header={'Build & Test'}
-            subHeader={"Runs this rule's unit tests in a build container, packages it and pushes its image to the registry. Run that image in a test Tazama below, or deploy it to Tazama."}
+            subHeader={"Runs this rule's unit tests in a build container, packages it and pushes its image to the registry. Run that image in a test Tazama below."}
         >
             <Box width={'100%'}>
                 <Box display={'flex'} justifyContent={'space-between'} alignItems={'center'} flexWrap={'wrap'} gap={2}>
@@ -185,7 +185,7 @@ const RulePipeline = (props: IRulePipeline) => {
                     </Box>
                 }
 
-                <DeployedRule ruleId={props.ruleId} build={build} canRun={values.canBuild} />
+                <RuleRuns ruleId={props.ruleId} build={build} canRun={values.canBuild} />
             </Box>
         </Section>
     )

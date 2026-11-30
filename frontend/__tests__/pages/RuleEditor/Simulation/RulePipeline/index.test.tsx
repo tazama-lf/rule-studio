@@ -6,10 +6,10 @@ jest.mock('../../../../../src/pages/RuleEditor/Simulation/RulePipeline/useRulePi
     __esModule: true,
     default: jest.fn(),
 }));
-jest.mock('../../../../../src/pages/RuleEditor/Simulation/RulePipeline/DeployedRule', () => ({
+jest.mock('../../../../../src/pages/RuleEditor/Simulation/RulePipeline/RuleRuns', () => ({
     __esModule: true,
     default: ({ ruleId, build, canRun }: { ruleId?: number; build?: { buildId: string }; canRun: boolean }) => (
-        <div data-testid="deployed-rule">deploy rule {String(ruleId)} from build {build?.buildId ?? 'none'} · canRun {String(canRun)}</div>
+        <div data-testid="rule-runs">run rule {String(ruleId)} from build {build?.buildId ?? 'none'} · canRun {String(canRun)}</div>
     ),
 }));
 
@@ -33,7 +33,7 @@ const build = (over: Partial<RuleBuild> = {}): RuleBuild => ({
 
 const setup = (values: Partial<ReturnType<typeof useRulePipelineController>['values']>) => {
     mockController.mockReturnValue({
-        values: { build: undefined, chips: ['npm: http://verdaccio:4873', 'image: localhost:5055/tazama', 'git: off', 'deploy: tazama-core_default'], canBuild: true, running: false, starting: false, ...values },
+        values: { build: undefined, chips: ['npm: http://verdaccio:4873', 'image: localhost:5055/tazama', 'git: off'], canBuild: true, running: false, starting: false, ...values },
         functions,
     });
     return render(<RulePipeline ruleId={50} canBuild />);
@@ -42,15 +42,14 @@ const setup = (values: Partial<ReturnType<typeof useRulePipelineController>['val
 describe('RulePipeline', () => {
     beforeEach(() => jest.clearAllMocks());
 
-    it('shows the configuration and starts a build, with no deploy option on Build & Test', async () => {
+    it('shows the configuration and starts a build', async () => {
         setup({});
 
         expect(screen.getByText('npm: http://verdaccio:4873')).toBeInTheDocument();
-        expect(screen.queryByText('Deploy to Tazama')).not.toBeInTheDocument();
         await userEvent.click(screen.getByRole('button', { name: /Build & Test/ }));
         expect(functions.handleBuild).toHaveBeenCalled();
         expect(screen.queryByText('View Test Report')).not.toBeInTheDocument();
-        expect(screen.getByTestId('deployed-rule')).toHaveTextContent('deploy rule 50 from build none · canRun true');
+        expect(screen.getByTestId('rule-runs')).toHaveTextContent('run rule 50 from build none · canRun true');
     });
 
     it('hides the Build & Test button from users who cannot build', () => {
@@ -58,10 +57,10 @@ describe('RulePipeline', () => {
 
         expect(screen.queryByRole('button', { name: /Build & Test/ })).not.toBeInTheDocument();
         expect(screen.getByText('View Test Report')).toBeInTheDocument();
-        expect(screen.getByTestId('deployed-rule')).toHaveTextContent('canRun false');
+        expect(screen.getByTestId('rule-runs')).toHaveTextContent('canRun false');
     });
 
-    it('shows every result of a passed build, the stages up to the push, and hands the build to Deploy & Run', async () => {
+    it('shows every result of a passed build, the stages up to the push, and hands the build to the runs', async () => {
         setup({ build: build() });
 
         expect(screen.getByText('All tests passed and every requested step worked.')).toBeInTheDocument();
@@ -70,8 +69,7 @@ describe('RulePipeline', () => {
         expect(screen.getByText('digest sha256:man')).toBeInTheDocument();
         expect(screen.getByText('http://gitea:3000/tazama-rules/rule-amount102')).toBeInTheDocument();
         expect(screen.getByText('Push')).toBeInTheDocument();
-        expect(screen.queryByText('Deploy')).not.toBeInTheDocument();
-        expect(screen.getByTestId('deployed-rule')).toHaveTextContent('from build 7');
+        expect(screen.getByTestId('rule-runs')).toHaveTextContent('from build 7');
 
         await userEvent.click(screen.getByText('View Test Report'));
         await userEvent.click(screen.getByText('Download Package'));

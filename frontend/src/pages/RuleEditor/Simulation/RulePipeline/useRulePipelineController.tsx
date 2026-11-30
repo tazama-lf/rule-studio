@@ -36,16 +36,18 @@ const ACTIVE = new Set(["queued", "running"]);
 
 export const stageLabel = (key?: string): string | undefined => STAGES.find((s) => s.key === key)?.label;
 
+export const withBackendHost = (address: string, host = new URL(rulePipelineUrl, window.location.href).hostname): string =>
+    address.replace(/localhost|127\.0\.0\.1|host\.docker\.internal/, host);
+
 export const describeConfig = (config?: RulePipelineConfig): string[] => {
     if (!config) return [];
     const npm = config.npm.source === "offline" ? "npm: offline cache"
-        : config.npm.source === "mirror" ? `npm: ${config.npm.registry ?? "mirror"}`
+        : config.npm.source === "mirror" ? `npm: ${config.npm.registry ? withBackendHost(config.npm.registry) : "mirror"}`
             : "npm: npmjs + GitHub Packages";
-    const image = config.image.build ? `image: ${config.image.registry}/${config.image.namespace}` : "image: off (package only)";
+    const image = config.image.build ? `image: ${withBackendHost(`${config.image.registry}/${config.image.namespace}`)}` : "image: off (package only)";
     const git = config.git.kind === "none" ? "git: off"
         : `git: ${config.git.kind}${config.git.owner ? ` ${config.git.owner}` : ""}${config.git.branch ? ` (${config.git.branch})` : ""}`;
-    const deploy = config.deploy.enabled ? `deploy: ${config.deploy.network ?? "Tazama"}` : "deploy: off";
-    return [npm, image, git, deploy];
+    return [npm, image, git];
 };
 
 const failedStageOf = (build: RuleBuild): string | undefined => {
@@ -107,41 +109,39 @@ export const describeProblem = (error?: string): BuildProblem | undefined => {
 
 const useRulePipelineController = ({ ruleId, canBuild }: IRulePipeline) => {
     const { open } = useModal()
-    const [buildId, setBuildId] = useState<string>()
+    const [startedBuild, setStartedBuild] = useState<{ ruleId: number; buildId: string }>()
 
     const { data: config } = useGetPipelineConfigQuery()
     const { data: latest } = useGetLatestRuleBuildQuery(ruleId as number, { skip: !ruleId, refetchOnMountOrArgChange: true })
     const [startRuleBuild, { isLoading: starting }] = useStartRuleBuildMutation()
+    const buildId = startedBuild && startedBuild.ruleId === ruleId ? startedBuild.buildId : latest?.build?.buildId
 
     const [polling, setPolling] = useState(false)
     const { data: build } = useGetRuleBuildQuery(buildId as string, { skip: !buildId, pollingInterval: polling ? 2000 : 0 })
     const running = build ? ACTIVE.has(build.status) : false
 
     useEffect(() => {
-        if (!buildId && latest?.build) setBuildId(latest.build.buildId)
-    }, [latest, buildId])
-
-    useEffect(() => {
         setPolling(running)
     }, [running])
 
-    const lastStatus = useRef<string | undefined>(undefined)
+    const lastStatus = useRef<{ buildId: string; status: string } | undefined>(undefined)
     useEffect(() => {
         if (!build) return
-        if (lastStatus.current && ACTIVE.has(lastStatus.current) && !ACTIVE.has(build.status)) {
+        const last = lastStatus.current
+        if (last?.buildId === build.buildId && ACTIVE.has(last.status) && !ACTIVE.has(build.status)) {
             const { severity, text } = describeStatus(build)
             if (severity === "success") toast.success(text)
             else toast.error(text)
         }
-        lastStatus.current = build.status
+        lastStatus.current = { buildId: build.buildId, status: build.status }
     }, [build])
 
     const handleBuild = useCallback(async () => {
         if (!ruleId) return
         const started = await startRuleBuild(ruleId).unwrap().catch(() => undefined)
         if (!started) return
-        lastStatus.current = started.status
-        setBuildId(started.buildId)
+        lastStatus.current = { buildId: started.buildId, status: started.status }
+        setStartedBuild({ ruleId, buildId: started.buildId })
         setPolling(true)
     }, [ruleId, startRuleBuild])
 

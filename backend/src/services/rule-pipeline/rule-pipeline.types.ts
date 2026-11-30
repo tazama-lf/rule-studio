@@ -22,16 +22,6 @@ export interface RuleResultView {
   [key: string]: unknown;
 }
 
-export interface RuleDeployResult {
-  ok: boolean;
-  container?: string;
-  network?: string;
-  image?: string;
-  typology?: string;
-  networkMap?: string;
-  error?: string;
-}
-
 export interface RuleEvaluation {
   evaluationID?: string;
   status?: string;
@@ -74,22 +64,9 @@ export interface RuleTestEnvStatus {
   expiresAt: string;
 }
 
-export type RuleContainerState = 'deployed' | 'starting' | 'restarting' | 'stopped';
-
-export interface RuleDeploymentStatus {
-  enabled: boolean;
-  deployed: boolean;
-  state?: RuleContainerState;
-  restarts?: number;
-  exitCode?: number;
-  current?: boolean;
-  container?: string;
-  network?: string;
-  rule?: string;
-  image?: string;
-  startedAt?: string;
-  runs?: Partial<Record<RuleRunResult['kind'], RuleRunResult>>;
+export interface RuleTestEnvView {
   testEnv?: RuleTestEnvStatus;
+  runs: Partial<Record<RuleRunResult['kind'], RuleRunResult>>;
 }
 
 export interface RuleBuildJobResult {
@@ -133,5 +110,4 @@ export interface RulePipelineConfigView {
   npm: { source: string; registry?: string; scopeRegistry?: string; cache?: string };
   image: { build: boolean; registry: string; namespace: string };
   git: { kind: string; url?: string; owner?: string; branch?: string };
-  deploy: { enabled: boolean; network?: string };
 }

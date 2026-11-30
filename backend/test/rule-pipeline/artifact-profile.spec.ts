@@ -2,7 +2,7 @@ import { describe, expect, it } from '@jest/globals';
 import { loadArtifactProfile, ruleImageRef } from '../../src/services/rule-pipeline/artifact-profile';
 
 describe('loadArtifactProfile', () => {
-  it('defaults to public npm, Docker Hub, no git and no deployment', () => {
+  it('defaults to public npm, Docker Hub and no git', () => {
     const profile = loadArtifactProfile({});
 
     expect(profile.npm).toEqual({
@@ -15,7 +15,6 @@ describe('loadArtifactProfile', () => {
     });
     expect(profile.image).toEqual({ build: true, registry: 'docker.io', namespace: 'tazamaorg', username: undefined, password: undefined });
     expect(profile.git.kind).toBe('none');
-    expect(profile.deploy).toBeUndefined();
     expect(profile.baseImages).toEqual({ node: 'node:20-slim', runtime: 'gcr.io/distroless/nodejs20-debian11:nonroot' });
   });
 
@@ -42,28 +41,6 @@ describe('loadArtifactProfile', () => {
       namespace: 'rules',
     });
     expect(loadArtifactProfile({ DOCKER_PUBLISH: 'false' }).image).toMatchObject({ registry: 'docker.io', namespace: 'tazamaorg' });
-  });
-
-  it('deploys into the Tazama network only with the Tazama services and API account configured', () => {
-    const env = {
-      RULE_DEPLOY_NETWORK: 'tazama-core_default',
-      RULE_DEPLOY_ENV_FILE: '/data/rule-deploy.env',
-      ADMIN_SERVICE_URL: 'http://admin:3100/',
-      TAZAMA_AUTH_URL: 'http://auth:3020/v1/auth',
-      TAZAMA_API_USERNAME: 'api@tazama.org',
-      TAZAMA_API_PASSWORD: 'secret',
-    };
-
-    expect(loadArtifactProfile(env).deploy).toEqual({
-      network: 'tazama-core_default',
-      envFile: '/data/rule-deploy.env',
-      adminUrl: 'http://admin:3100',
-      authUrl: 'http://auth:3020/v1/auth',
-      username: 'api@tazama.org',
-      password: 'secret',
-    });
-    expect(() => loadArtifactProfile({ ...env, TAZAMA_AUTH_URL: undefined })).toThrow('TAZAMA_AUTH_URL is required when RULE_DEPLOY_NETWORK is set');
-    expect(loadArtifactProfile({ ...env, RULE_DEPLOY_NETWORK: ' ' }).deploy).toBeUndefined();
   });
 
   it('starts test environments from the Tazama images of one release, for a limited time', () => {

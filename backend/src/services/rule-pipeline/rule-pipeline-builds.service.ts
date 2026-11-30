@@ -1,11 +1,11 @@
-import { BadRequestException, Inject, Injectable, Logger, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
+import { BadRequestException, Inject, Injectable, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
 import { InjectQueue } from '@nestjs/bullmq';
 import type { Job, Queue } from 'bullmq';
 import { FeatureFlagsService } from '../../common/feature-flags/feature-flags.service';
 import type { AuthenticatedUser } from '../auth/auth.types';
 import { RulesService } from '../rules/rules.service';
 import type { ArtifactProfile } from './artifact-profile';
-import { pinnedImage, type RuleConfiguration, RuleDeployer, type RuleTarget } from './rule-deployment';
+import { pinnedImage, type RuleConfiguration, type RuleTarget } from './rule-target';
 import { RuleRunner } from './rule-runs';
 import { RuleTestEnvs, type TestEnv } from './rule-test-env';
 import { assertValidRuleSource } from './rule-workspace';
@@ -16,17 +16,17 @@ import {
   type RuleBuildJobResult,
   type RuleBuildProgress,
   type RuleBuildView,
-  type RuleDeploymentStatus,
-  type RuleDeployResult,
   type RulePipelineConfigView,
   type RuleRunResult,
+  type RuleTestEnvView,
 } from './rule-pipeline.types';
 
 type BuildJob = Job<RuleBuildJobData, RuleBuildJobResult>;
 
 const resultOf = (job: BuildJob): RuleBuildJobResult | undefined => job.returnvalue;
+const tenantOf = (job: BuildJob): string => job.data.source.tenantId ?? 'DEFAULT';
 
-type RuleRuns = NonNullable<RuleDeploymentStatus['runs']>;
+type RuleRuns = RuleTestEnvView['runs'];
 
 function completedView(base: RuleBuildView, { build }: RuleBuildJobResult): RuleBuildView {
   return {
@@ -67,8 +67,6 @@ function decode(base64: string | undefined, what: string): string {
 
 @Injectable()
 export class RulePipelineBuildsService {
-  private readonly logger = new Logger(RulePipelineBuildsService.name);
-  private readonly deployer?: RuleDeployer;
   private readonly runs = new Map<string, RuleRuns>();
 
   constructor(
@@ -77,9 +75,7 @@ export class RulePipelineBuildsService {
     private readonly rulesService: RulesService,
     private readonly features: FeatureFlagsService,
     private readonly testEnvs: RuleTestEnvs,
-  ) {
-    this.deployer = profile.deploy && new RuleDeployer(profile.deploy, profile.image);
-  }
+  ) {}
 
   private assertEnabled(): void {
     if (!this.features.isRulePipelineEnabled()) {
@@ -101,7 +97,6 @@ export class RulePipelineBuildsService {
           : { source: npm.source, registry: npm.url, scopeRegistry: npm.scopeUrl },
       image: { build: image.build, registry: image.registry, namespace: image.namespace },
       git: git.kind === 'none' ? { kind: git.kind } : { kind: git.kind, url: git.apiUrl, owner: git.owner, branch: git.branch },
-      deploy: this.profile.deploy ? { enabled: image.build, network: this.profile.deploy.network } : { enabled: false },
     };
   }
 
@@ -131,53 +126,38 @@ export class RulePipelineBuildsService {
     return await this.view(job);
   }
 
-  async get(buildId: string): Promise<RuleBuildView> {
+  async get(buildId: string, user: AuthenticatedUser): Promise<RuleBuildView> {
     this.assertEnabled();
-    return await this.view(await this.job(buildId));
+    return await this.view(await this.job(buildId, user));
   }
 
-  async latest(ruleDbId: number): Promise<RuleBuildView | undefined> {
+  async latest(ruleDbId: number, user: AuthenticatedUser): Promise<RuleBuildView | undefined> {
     this.assertEnabled();
-    const jobs = await this.queue.getJobs(['active', 'waiting', 'delayed', 'completed', 'failed'], 0, 500);
-    const job = jobs
-      .filter((j) => j.data.ruleDbId === ruleDbId)
-      .sort((a, b) => b.timestamp - a.timestamp)
-      .at(0);
-    return job ? await this.view(job) : undefined;
+    await this.rulesService.getRuleById(ruleDbId, user);
+    return await this.latestOf(ruleDbId, user.tenantId);
   }
 
-  async report(buildId: string): Promise<string> {
+  async report(buildId: string, user: AuthenticatedUser): Promise<string> {
     this.assertEnabled();
-    const job = await this.job(buildId);
+    const job = await this.job(buildId, user);
     const html = resultOf(job)?.reportHtml ?? (job.progress as RuleBuildProgress | undefined)?.reportHtml;
     if (!html) throw new NotFoundException(`Build ${buildId} has no test report`);
     return html;
   }
 
-  async package(buildId: string): Promise<{ file: string; integrity: string; data: Buffer }> {
+  async package(buildId: string, user: AuthenticatedUser): Promise<{ file: string; integrity: string; data: Buffer }> {
     this.assertEnabled();
-    const result = resultOf(await this.job(buildId));
+    const result = resultOf(await this.job(buildId, user));
     if (!result?.packageTgz || !result.build.package) throw new NotFoundException(`Build ${buildId} produced no package`);
     return { file: result.build.package.file, integrity: result.build.package.integrity, data: Buffer.from(result.packageTgz, 'base64') };
   }
 
-  async deployment(ruleDbId: number, user: AuthenticatedUser): Promise<RuleDeploymentStatus> {
+  async testEnv(ruleDbId: number, user: AuthenticatedUser): Promise<RuleTestEnvView> {
     this.assertEnabled();
     const rule = await this.rulesService.getRuleById(ruleDbId, user);
-    const [name, version] = ruleConfigIdOf(ruleDbId, rule.rule_config_id);
-    const target = { ruleId: name.toLowerCase(), version, tenantId: user.tenantId };
-    const status = this.deployer ? await this.deployer.status(target) : { enabled: false, deployed: false };
-    return { ...status, runs: this.runs.get(this.runKey(ruleDbId, user)) ?? {}, testEnv: this.testEnvs.status(target) };
-  }
-
-  async deploy(ruleDbId: number, user: AuthenticatedUser): Promise<RuleDeployResult> {
-    const deployer = this.requireDeployer();
-    const target = await this.target(ruleDbId, user);
-    const build = await this.passedBuild(ruleDbId, target, 'deploy');
-    return await deployer.deploy(target, build.image).catch((err: unknown): RuleDeployResult => {
-      this.logger.error(`Deploying ${target.ruleId}@${target.version} failed: ${(err as Error).message}`);
-      return { ok: false, error: (err as Error).message };
-    });
+    const [name] = ruleConfigIdOf(ruleDbId, rule.rule_config_id);
+    const testEnv = this.testEnvs.status({ ruleId: name.toLowerCase(), tenantId: user.tenantId }, user.userId);
+    return { testEnv, runs: this.runs.get(this.runKey(ruleDbId, user)) ?? {} };
   }
 
   async runRule(ruleDbId: number, user: AuthenticatedUser): Promise<RuleRunResult> {
@@ -192,7 +172,7 @@ export class RulePipelineBuildsService {
     this.assertEnabled();
     const rule = await this.rulesService.getRuleById(ruleDbId, user);
     const [name] = ruleConfigIdOf(ruleDbId, rule.rule_config_id);
-    return { stopped: await this.testEnvs.stopRule({ ruleId: name.toLowerCase(), tenantId: user.tenantId }) };
+    return { stopped: await this.testEnvs.stopRule({ ruleId: name.toLowerCase(), tenantId: user.tenantId }, user.userId) };
   }
 
   private async run(
@@ -208,7 +188,7 @@ export class RulePipelineBuildsService {
     let env: TestEnv | undefined;
     let result: RuleRunResult;
     try {
-      const build = await this.passedBuild(ruleDbId, target, 'run');
+      const build = await this.passedBuild(ruleDbId, target);
       env = await this.testEnvs.acquire(target, pinnedImage(build.image), user.userId);
       result = await work(env, target);
     } catch (err) {
@@ -219,14 +199,10 @@ export class RulePipelineBuildsService {
     return result;
   }
 
-  private async passedBuild(
-    ruleDbId: number,
-    target: RuleTarget,
-    action: string,
-  ): Promise<RuleBuildView & { image: { ref: string; digest: string } }> {
-    const build = await this.latest(ruleDbId);
+  private async passedBuild(ruleDbId: number, target: RuleTarget): Promise<RuleBuildView & { image: { ref: string; digest: string } }> {
+    const build = await this.latestOf(ruleDbId, target.tenantId);
     if (build?.status !== 'passed' || !build.image?.digest) {
-      throw new BadRequestException(`There is no passed build with a pushed image to ${action}; run Build & Test first.`);
+      throw new BadRequestException('There is no passed build with a pushed image to run; run Build & Test first.');
     }
     if (build.ruleId !== target.ruleId || build.version !== target.version) {
       throw new BadRequestException(
@@ -236,14 +212,17 @@ export class RulePipelineBuildsService {
     return build as RuleBuildView & { image: { ref: string; digest: string } };
   }
 
-  private requireDeployer(): RuleDeployer {
-    this.assertEnabled();
-    if (!this.deployer) throw new ServiceUnavailableException('Deployment is not configured on this deployment (RULE_DEPLOY_NETWORK).');
-    return this.deployer;
+  private runKey(ruleDbId: number, user: AuthenticatedUser): string {
+    return `${user.tenantId}:${user.userId}:${ruleDbId}`;
   }
 
-  private runKey(ruleDbId: number, user: AuthenticatedUser): string {
-    return `${user.tenantId}:${ruleDbId}`;
+  private async latestOf(ruleDbId: number, tenantId: string): Promise<RuleBuildView | undefined> {
+    const jobs = await this.queue.getJobs(['active', 'waiting', 'delayed', 'completed', 'failed'], 0, 500);
+    const job = jobs
+      .filter((j) => j.data.ruleDbId === ruleDbId && tenantOf(j) === tenantId)
+      .sort((a, b) => b.timestamp - a.timestamp)
+      .at(0);
+    return job ? await this.view(job) : undefined;
   }
 
   private async target(ruleDbId: number, user: AuthenticatedUser): Promise<RuleTarget> {
@@ -259,16 +238,15 @@ export class RulePipelineBuildsService {
       .getRuleConfiguration(ruleConfigId, user, 'GET /rules/api/configuration/:ruleId')
       .catch(() => undefined)) as { configuration?: RuleConfiguration } | undefined;
     if (!found?.configuration?.id) {
-      throw new BadRequestException(
-        `Rule config ${ruleConfigId} was not found; save the rule config before deploying or running the rule.`,
-      );
+      throw new BadRequestException(`Rule config ${ruleConfigId} was not found; save the rule config before running the rule.`);
     }
     return found.configuration;
   }
 
-  private async job(buildId: string): Promise<BuildJob> {
+  private async job(buildId: string, user: AuthenticatedUser): Promise<BuildJob> {
     const job = await this.queue.getJob(buildId);
-    if (!job) throw new NotFoundException(`Build ${buildId} not found`);
+    if (!job || tenantOf(job) !== user.tenantId) throw new NotFoundException(`Build ${buildId} not found`);
+    await this.rulesService.getRuleById(job.data.ruleDbId, user);
     return job;
   }
 

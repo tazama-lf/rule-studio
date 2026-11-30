@@ -20,15 +20,6 @@ export interface ImageProfile {
   password?: string;
 }
 
-export interface DeployProfile {
-  network: string;
-  envFile?: string;
-  adminUrl: string;
-  authUrl: string;
-  username: string;
-  password: string;
-}
-
 export interface TestEnvImages {
   postgres: string;
   nats: string;
@@ -80,7 +71,6 @@ export interface ArtifactProfile {
   baseImages: BaseImages;
   sources: PipelineSources;
   builder: BuilderSettings;
-  deploy?: DeployProfile;
   testEnv: TestEnvProfile;
 }
 
@@ -99,11 +89,6 @@ function required(value: string | undefined, name: string, reason: string): stri
 }
 
 const trimSlash = (url: string): string => url.replace(/\/$/, '');
-
-const setting = (value?: string): string | undefined => {
-  const trimmed = value?.trim();
-  return trimmed === '' ? undefined : trimmed;
-};
 
 function loadNpm(env: NodeJS.ProcessEnv): NpmProfile {
   const source = oneOf(env.RULE_NPM_SOURCE, 'public', ['public', 'mirror', 'offline'], 'RULE_NPM_SOURCE');
@@ -129,20 +114,6 @@ function loadImage(env: NodeJS.ProcessEnv): ImageProfile {
     namespace: target.namespace,
     username: target.username,
     password: target.token,
-  };
-}
-
-function loadDeploy(env: NodeJS.ProcessEnv): DeployProfile | undefined {
-  const network = setting(env.RULE_DEPLOY_NETWORK);
-  if (!network) return undefined;
-  const reason = 'when RULE_DEPLOY_NETWORK is set';
-  return {
-    network,
-    envFile: setting(env.RULE_DEPLOY_ENV_FILE),
-    adminUrl: trimSlash(required(env.ADMIN_SERVICE_URL, 'ADMIN_SERVICE_URL', reason)),
-    authUrl: trimSlash(required(env.TAZAMA_AUTH_URL, 'TAZAMA_AUTH_URL', reason)),
-    username: required(env.TAZAMA_API_USERNAME, 'TAZAMA_API_USERNAME', reason),
-    password: required(env.TAZAMA_API_PASSWORD, 'TAZAMA_API_PASSWORD', reason),
   };
 }
 
@@ -199,7 +170,6 @@ export function loadArtifactProfile(env: NodeJS.ProcessEnv = process.env): Artif
       network: env.RULE_BUILDER_NETWORK === '' ? undefined : env.RULE_BUILDER_NETWORK,
       stepTimeoutMs: env.RULE_STEP_TIMEOUT_SECONDS ? Number(env.RULE_STEP_TIMEOUT_SECONDS) * 1000 : undefined,
     },
-    deploy: loadDeploy(env),
     testEnv: loadTestEnv(env),
   };
 }

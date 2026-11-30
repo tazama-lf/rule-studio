@@ -14,6 +14,7 @@ interface Spec {
 
 const mockStarted: Spec[] = [];
 const mockFailing = new Set<string>();
+const mockDelayed = new Map<string, Promise<void>>();
 const mockExec = jest.fn<(command: string[]) => Promise<{ stdout: string; stderr: string; exitCode: number }>>();
 const mockRemoved: string[] = [];
 const mockDockerode = {
@@ -66,6 +67,7 @@ jest.mock('testcontainers', () => {
       return this;
     }
     async start(): Promise<unknown> {
+      await mockDelayed.get(this.spec.aliases[0]);
       if (mockFailing.has(this.spec.aliases[0])) throw new Error('Log stream ended and message "/Connected to nats/" was not received');
       mockStarted.push(this.spec);
       return { getHost: () => 'host.docker.internal', getMappedPort: (port: number) => 30_000 + port, exec: mockExec };
@@ -92,6 +94,15 @@ const image = 'localhost:5055/tazama/tenant-1-rule-021@sha256:aaa';
 const profile = loadArtifactProfile({});
 const envs = (limit = 2): RuleTestEnvs => new RuleTestEnvs({ ...profile.testEnv, limit }, profile.image, true);
 const networks = (): string[] => mockDockerode.createNetwork.mock.calls.map(([options]) => (options as { Name: string }).Name);
+const idOf = (network: string): string => network.replace('trs-test-', '');
+const flush = async (): Promise<void> => await new Promise((resolve) => setImmediate(resolve));
+const gate = (): { wait: Promise<void>; open: () => void } => {
+  let open = (): void => undefined;
+  const wait = new Promise<void>((resolve) => {
+    open = resolve;
+  });
+  return { wait, open };
+};
 
 describe('seedSql', () => {
   it("seeds only this rule, the event-flow rule, a typology of the two and a network map that routes the rule's transaction type to it", () => {
@@ -130,6 +141,7 @@ describe('RuleTestEnvs', () => {
     mockStarted.length = 0;
     mockRemoved.length = 0;
     mockFailing.clear();
+    mockDelayed.clear();
     now = Date.parse('2026-11-29T10:00:00Z');
     jest.spyOn(Date, 'now').mockImplementation(() => now);
     mockDockerode.createNetwork.mockResolvedValue(undefined);
@@ -203,16 +215,74 @@ describe('RuleTestEnvs', () => {
     now += 60_000;
     await expect(testEnvs.acquire(target, image, 'u1')).resolves.toBe(first);
     expect(networks()).toHaveLength(1);
-    expect(testEnvs.status(target)).toMatchObject({ state: 'running', image, expiresAt: new Date(now + 15 * 60_000).toISOString() });
+    expect(testEnvs.status(target, 'u1')).toMatchObject({ state: 'running', image, expiresAt: new Date(now + 15 * 60_000).toISOString() });
 
     const [firstNetwork] = networks();
     await testEnvs.acquire(target, `${image}b`, 'u1');
     expect(mockRemoved).toEqual(expect.arrayContaining([`${firstNetwork.replace('trs-test-', '')}-container`, firstNetwork]));
 
     await testEnvs.acquire(other, image, 'u1');
-    expect(testEnvs.status(target)).toBeUndefined();
-    expect(testEnvs.status(other)).toMatchObject({ state: 'running' });
+    expect(testEnvs.status(target, 'u1')).toBeUndefined();
+    expect(testEnvs.status(other, 'u1')).toMatchObject({ state: 'running' });
     expect(networks()).toHaveLength(3);
+  });
+
+  it("gives each user their own environment of a rule, and stops a user's own or, after a new build, all of them", async () => {
+    const testEnvs = envs(3);
+    const first = await testEnvs.acquire(target, image, 'u1');
+    await expect(testEnvs.acquire(target, image, 'u2')).resolves.not.toBe(first);
+    expect(networks()).toHaveLength(2);
+
+    await expect(testEnvs.stopRule(target, 'u1')).resolves.toBe(true);
+    expect(testEnvs.status(target, 'u1')).toBeUndefined();
+    expect(testEnvs.status(target, 'u2')).toMatchObject({ state: 'running' });
+
+    await testEnvs.acquire(target, image, 'u1');
+    await testEnvs.acquire(other, image, 'u3');
+    await testEnvs.stopAllOfRule(target);
+    expect(testEnvs.status(target, 'u1')).toBeUndefined();
+    expect(testEnvs.status(target, 'u2')).toBeUndefined();
+    expect(testEnvs.status(other, 'u3')).toMatchObject({ state: 'running' });
+  });
+
+  it('replaces an environment when the rule config changed since it started', async () => {
+    const testEnvs = envs();
+    const first = await testEnvs.acquire(target, image, 'u1');
+    const changed = { ...target, config: { ...config, config: { ...config.config, bands: [{ subRuleRef: '.02' }] } } };
+
+    await expect(testEnvs.acquire(changed, image, 'u1')).resolves.not.toBe(first);
+    expect(networks()).toHaveLength(2);
+    expect(mockStarted.filter((s) => s.aliases[0] === 'postgres').at(-1)?.files[1].content).toBe(seedSql(changed));
+  });
+
+  it('removes an environment that was stopped while it started, and fails its run', async () => {
+    const testEnvs = envs();
+    const pulled = gate();
+    (pullImage as jest.Mock<() => Promise<void>>).mockReturnValueOnce(pulled.wait);
+    const starting = testEnvs.acquire(target, image, 'u1');
+    await expect(testEnvs.stopRule(target, 'u1')).resolves.toBe(true);
+    mockRemoved.length = 0;
+
+    pulled.open();
+    await expect(starting).rejects.toThrow('The test environment was stopped before it was ready');
+    const [network] = networks();
+    expect(mockRemoved).toEqual(expect.arrayContaining([`${idOf(network)}-container`, network]));
+    expect(testEnvs.status(target, 'u1')).toBeUndefined();
+  });
+
+  it('waits for every container of a group to start or fail before it removes the environment', async () => {
+    const testEnvs = envs();
+    const natsStarted = gate();
+    mockDelayed.set('nats', natsStarted.wait);
+    mockFailing.add('postgres');
+    const starting = testEnvs.acquire(target, image, 'u1');
+    await flush();
+    expect(mockRemoved).toEqual([]);
+
+    natsStarted.open();
+    await expect(starting).rejects.toThrow('postgres did not start');
+    expect(mockStarted.map((s) => s.aliases[0])).toEqual(['valkey', 'nats']);
+    expect(mockRemoved).toEqual(expect.arrayContaining([`${idOf(networks()[0])}-container`, networks()[0]]));
   });
 
   it('refuses a new environment while the limit of other users runs, and says when one stops', async () => {
@@ -230,22 +300,22 @@ describe('RuleTestEnvs', () => {
     await expect(testEnvs.acquire(target, image, 'u1')).rejects.toThrow(/event-adjudicator did not start: Log stream ended.*\nError: boom/s);
     const [network] = networks();
     expect(mockRemoved).toEqual(expect.arrayContaining([`${network.replace('trs-test-', '')}-container`, network]));
-    expect(testEnvs.status(target)).toBeUndefined();
+    expect(testEnvs.status(target, 'u1')).toBeUndefined();
   });
 
   it('stops an environment when asked, after 15 idle minutes or after an hour, and removes what no environment owns', async () => {
     const testEnvs = envs();
     await testEnvs.acquire(target, image, 'u1');
-    await expect(testEnvs.stopRule(target)).resolves.toBe(true);
-    await expect(testEnvs.stopRule(target)).resolves.toBe(false);
+    await expect(testEnvs.stopRule(target, 'u1')).resolves.toBe(true);
+    await expect(testEnvs.stopRule(target, 'u1')).resolves.toBe(false);
 
     await testEnvs.acquire(target, image, 'u1');
     now += 14 * 60_000;
     await testEnvs.sweep();
-    expect(testEnvs.status(target)).toBeDefined();
+    expect(testEnvs.status(target, 'u1')).toBeDefined();
     now += 2 * 60_000;
     await testEnvs.sweep();
-    expect(testEnvs.status(target)).toBeUndefined();
+    expect(testEnvs.status(target, 'u1')).toBeUndefined();
 
     await testEnvs.acquire(target, image, 'u1');
     for (let run = 0; run < 4; run += 1) {
@@ -255,7 +325,7 @@ describe('RuleTestEnvs', () => {
     expect(networks()).toHaveLength(3);
     now += 13 * 60_000;
     await testEnvs.sweep();
-    expect(testEnvs.status(target)).toBeUndefined();
+    expect(testEnvs.status(target, 'u1')).toBeUndefined();
     await testEnvs.acquire(target, image, 'u1');
     expect(networks()).toHaveLength(4);
 
@@ -264,6 +334,21 @@ describe('RuleTestEnvs', () => {
     mockDockerode.listNetworks.mockResolvedValueOnce([{ Labels: { [TEST_ENV_LABEL]: 'cafebabe' } }]);
     await testEnvs.sweep();
     expect(mockRemoved).toEqual(expect.arrayContaining(['deadbeef-container', 'trs-test-deadbeef', 'cafebabe-container', 'trs-test-cafebabe']));
+  });
+
+  it('does not sweep away an environment that starts while it lists the leftovers', async () => {
+    const testEnvs = envs();
+    let starting: Promise<unknown> | undefined;
+    mockDockerode.listContainers.mockImplementationOnce(async () => {
+      starting = testEnvs.acquire(target, image, 'u1');
+      await flush();
+      return [{ Id: 'new', Labels: { [TEST_ENV_LABEL]: idOf(networks()[0]) } }];
+    });
+
+    await testEnvs.sweep();
+    await starting;
+    expect(mockRemoved).toEqual([]);
+    expect(testEnvs.status(target, 'u1')).toMatchObject({ state: 'running' });
   });
 
   it('only sweeps when the pipeline is on', async () => {
@@ -275,6 +360,6 @@ describe('RuleTestEnvs', () => {
     expect(mockDockerode.listContainers).toHaveBeenCalledWith({ all: true, filters: { label: [TEST_ENV_LABEL] } });
     await testEnvs.acquire(target, image, 'u1');
     await testEnvs.onModuleDestroy();
-    expect(testEnvs.status(target)).toBeUndefined();
+    expect(testEnvs.status(target, 'u1')).toBeUndefined();
   });
 });

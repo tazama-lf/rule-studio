@@ -36,16 +36,6 @@ export interface RuleBuild {
     hasReport: boolean;
 }
 
-export interface RuleDeployResult {
-    ok: boolean;
-    container?: string;
-    network?: string;
-    image?: string;
-    typology?: string;
-    networkMap?: string;
-    error?: string;
-}
-
 export interface TypologyResult {
     cfg: string;
     result?: number;
@@ -87,20 +77,9 @@ export interface RuleTestEnv {
     expiresAt: string;
 }
 
-export interface RuleDeployment {
-    enabled: boolean;
-    deployed: boolean;
-    state?: "deployed" | "starting" | "restarting" | "stopped";
-    restarts?: number;
-    exitCode?: number;
-    current?: boolean;
-    container?: string;
-    network?: string;
-    rule?: string;
-    image?: string;
-    startedAt?: string;
-    runs?: { rule?: RuleRun; e2e?: RuleRun };
+export interface RuleTestEnvView {
     testEnv?: RuleTestEnv;
+    runs: { rule?: RuleRun; e2e?: RuleRun };
 }
 
 export interface RulePipelineConfig {
@@ -108,7 +87,6 @@ export interface RulePipelineConfig {
     npm: { source: string; registry?: string; scopeRegistry?: string; cache?: string };
     image: { build: boolean; registry: string; namespace: string };
     git: { kind: string; url?: string; owner?: string; branch?: string };
-    deploy: { enabled: boolean; network?: string };
 }
 
 export const rulePipelineUrl = `${BASE_URL}/rule-pipeline`;
@@ -123,36 +101,34 @@ export const rulePipelineApi = createApi({
             return headers;
         },
     }),
-    tagTypes: ["Deployment"],
+    tagTypes: ["TestEnv", "LatestBuild"],
     endpoints: (builder) => ({
         getPipelineConfig: builder.query<RulePipelineConfig, void>({
             query: () => ({ url: "config", method: "GET" }),
         }),
         startRuleBuild: builder.mutation<RuleBuild, number>({
             query: (ruleId) => ({ url: `rules/${ruleId}/builds`, method: "POST" }),
+            invalidatesTags: (_result, _error, ruleId) => [{ type: "LatestBuild", id: ruleId }],
         }),
-        getRuleDeployment: builder.query<RuleDeployment, number>({
-            query: (ruleId) => ({ url: `rules/${ruleId}/deployment`, method: "GET" }),
-            providesTags: ["Deployment"],
-        }),
-        deployRule: builder.mutation<RuleDeployResult, number>({
-            query: (ruleId) => ({ url: `rules/${ruleId}/deployment`, method: "POST" }),
-            invalidatesTags: ["Deployment"],
+        getRuleTestEnv: builder.query<RuleTestEnvView, number>({
+            query: (ruleId) => ({ url: `rules/${ruleId}/test-env`, method: "GET" }),
+            providesTags: ["TestEnv"],
         }),
         runRule: builder.mutation<RuleRun, number>({
             query: (ruleId) => ({ url: `rules/${ruleId}/runs/rule`, method: "POST" }),
-            invalidatesTags: ["Deployment"],
+            invalidatesTags: ["TestEnv"],
         }),
         runEndToEnd: builder.mutation<RuleRun, number>({
             query: (ruleId) => ({ url: `rules/${ruleId}/runs/end-to-end`, method: "POST" }),
-            invalidatesTags: ["Deployment"],
+            invalidatesTags: ["TestEnv"],
         }),
         stopTestEnv: builder.mutation<{ stopped: boolean }, number>({
             query: (ruleId) => ({ url: `rules/${ruleId}/test-env`, method: "DELETE" }),
-            invalidatesTags: ["Deployment"],
+            invalidatesTags: ["TestEnv"],
         }),
         getLatestRuleBuild: builder.query<{ build: RuleBuild | null }, number>({
             query: (ruleId) => ({ url: `rules/${ruleId}/builds/latest`, method: "GET" }),
+            providesTags: (_result, _error, ruleId) => [{ type: "LatestBuild", id: ruleId }],
         }),
         getRuleBuild: builder.query<RuleBuild, string>({
             query: (buildId) => ({ url: `builds/${buildId}`, method: "GET" }),
@@ -169,8 +145,7 @@ export const {
     useGetLatestRuleBuildQuery,
     useGetRuleBuildQuery,
     useGetRuleBuildReportQuery,
-    useGetRuleDeploymentQuery,
-    useDeployRuleMutation,
+    useGetRuleTestEnvQuery,
     useRunRuleMutation,
     useRunEndToEndMutation,
     useStopTestEnvMutation,

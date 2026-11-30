@@ -1,5 +1,5 @@
 import { setTimeout as sleep } from 'node:timers/promises';
-import { type NetworkMap, parse, poll, reasonOf, ruleRef, type RuleTarget, TYPOLOGY_ID, typologyCfg } from './rule-deployment';
+import { type NetworkMap, parse, poll, reasonOf, ruleRef, type RuleTarget, TYPOLOGY_ID, typologyCfg } from './rule-target';
 import type { RuleAlert, RuleResultView, RuleRunResult } from './rule-pipeline.types';
 import { type Message, msgIdOf, sampleTransactions } from './rule-samples';
 
