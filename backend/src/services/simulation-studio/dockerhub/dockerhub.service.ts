@@ -171,8 +171,8 @@ export class DockerHubService implements OnModuleInit {
       }));
   }
 
-  private async fetchRegistryTags(ruleName: string): Promise<DhTagResult[]> {
-    const response = await this.fetchRegistry(`/v2/${this.namespace}/${encodeURIComponent(ruleName)}/tags/list`);
+  private async fetchRegistryTagPage(ruleName: string, path: string): Promise<string[]> {
+    const response = await this.fetchRegistry(path);
     if (response.status === 404) {
       throw new NotFoundException(`Rule "${ruleName}" not found in ${this.registry.registry} namespace "${this.namespace}"`);
     }
@@ -181,7 +181,13 @@ export class DockerHubService implements OnModuleInit {
       throw new InternalServerErrorException(`Failed to fetch tags for rule "${ruleName}" from ${this.registry.registry}`);
     }
     const { tags } = (await response.json()) as { tags?: string[] | null };
-    return (tags ?? []).map((name) => ({ name, last_updated: '', digest: '' }));
+    const next = /<([^>]+)>;\s*rel="next"/.exec(response.headers.get('link') ?? '')?.[1];
+    return [...(tags ?? []), ...(next ? await this.fetchRegistryTagPage(ruleName, next) : [])];
+  }
+
+  private async fetchRegistryTags(ruleName: string): Promise<DhTagResult[]> {
+    const tags = await this.fetchRegistryTagPage(ruleName, `/v2/${this.namespace}/${encodeURIComponent(ruleName)}/tags/list`);
+    return tags.map((name) => ({ name, last_updated: '', digest: '' }));
   }
 
   private async fetchDockerHub(url: string): Promise<Response> {

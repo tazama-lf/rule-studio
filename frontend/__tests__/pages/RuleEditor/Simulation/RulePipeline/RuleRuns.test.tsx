@@ -9,9 +9,10 @@ const mockRunEndToEnd = jest.fn();
 const mockStop = jest.fn();
 const mockRefetch = jest.fn();
 let mockTestEnv: unknown;
+let mockStaleTestEnv: unknown;
 let mockRunning = false;
 jest.mock('../../../../../src/redux/Api/RulePipeline', () => ({
-    useGetRuleTestEnvQuery: () => ({ data: mockTestEnv, refetch: mockRefetch }),
+    useGetRuleTestEnvQuery: () => ({ data: mockStaleTestEnv ?? mockTestEnv, currentData: mockTestEnv, refetch: mockRefetch }),
     useRunRuleMutation: () => [mockRunRule, { isLoading: mockRunning }],
     useRunEndToEndMutation: () => [mockRunEndToEnd, { isLoading: false }],
     useStopTestEnvMutation: () => [mockStop, { isLoading: false }],
@@ -62,6 +63,7 @@ describe('RuleRuns', () => {
     beforeEach(() => {
         jest.clearAllMocks();
         mockTestEnv = { runs: {} };
+        mockStaleTestEnv = undefined;
         mockRunning = false;
     });
 
@@ -158,6 +160,25 @@ describe('RuleRuns', () => {
         expect(screen.getByText('Evaluation ev-1')).toBeInTheDocument();
         expect(screen.getByText('Alert, as Tazama stored it')).toBeInTheDocument();
         expect(screen.getByText(/"transactionID": "tx-1"/)).toBeInTheDocument();
+    });
+
+    it("shows nothing of the previous rule while the new rule's environment loads", () => {
+        mockStaleTestEnv = { testEnv: runningEnv, runs: { rule: ruleRun } };
+        mockTestEnv = undefined;
+        const { container } = render(<RuleRuns ruleId={25} build={build()} canRun />);
+
+        expect(container).toBeEmptyDOMElement();
+    });
+
+    it('marks the rule as simulated after a run that passed, not after one that failed', async () => {
+        const onRunPassed = jest.fn();
+        mockRunRule.mockReturnValueOnce(resolved({ ...ruleRun, ok: false, error: 'boom' })).mockReturnValueOnce(resolved(ruleRun));
+        render(<RuleRuns ruleId={24} build={build()} canRun onRunPassed={onRunPassed} />);
+
+        await userEvent.click(screen.getByRole('button', { name: /Run rule/ }));
+        expect(onRunPassed).not.toHaveBeenCalled();
+        await userEvent.click(screen.getByRole('button', { name: /Run rule/ }));
+        expect(onRunPassed).toHaveBeenCalledTimes(1);
     });
 
     it('shows runs that failed', () => {

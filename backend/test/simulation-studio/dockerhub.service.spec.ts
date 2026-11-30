@@ -407,6 +407,14 @@ describe('DockerHubService', () => {
       expect(result.tags.map((t) => t.name)).toEqual(['4.0.0']);
     });
 
+    it('follows the next page of tags', async () => {
+      const next = `</v2/${NAMESPACE}/${TENANT_ID}-rule-021/tags/list?last=4.0.0&n=1>; rel="next"`;
+      const fetchMock = await bootRegistry([okResp({}), okResp({ tags: ['4.0.0'] }, { Link: next }), okResp({ tags: ['5.0.0'] })]);
+      const result = await service.getTagsForRule(TENANT_ID, 'rule-021');
+      expect(fetchMock.mock.calls[2][0]).toContain('/tags/list?last=4.0.0&n=1');
+      expect(result.tags.map((t) => t.name)).toEqual(['4.0.0', '5.0.0']);
+    });
+
     it('reports an unknown rule as not found', async () => {
       await bootRegistry([okResp({}), failResp(404, 'Not Found')]);
       await expect(service.getTagsForRule(TENANT_ID, 'rule-999')).rejects.toBeInstanceOf(NotFoundException);

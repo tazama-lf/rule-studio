@@ -17,6 +17,7 @@ describe('PipelineReport', () => {
         render(<PipelineReport buildId="7" />);
 
         expect(screen.getByTitle('Unit test report')).toHaveAttribute('srcdoc', '<html>report</html>');
+        expect(screen.getByTitle('Unit test report')).toHaveAttribute('sandbox', '');
     });
 
     it('says when the report cannot be loaded and loads it again on request', async () => {

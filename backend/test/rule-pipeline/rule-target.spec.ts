@@ -1,5 +1,5 @@
 import { describe, expect, it } from '@jest/globals';
-import { reasonOf, ruleNetworkMap, ruleTypology } from '../../src/services/rule-pipeline/rule-target';
+import { reasonOf, ruleNetworkMap, ruleTypology, within } from '../../src/services/rule-pipeline/rule-target';
 import { msgIdOf, sampleTransactions } from '../../src/services/rule-pipeline/rule-samples';
 
 const config = {
@@ -42,6 +42,11 @@ describe('rule typology and network map', () => {
         typologies: [{ id: 'typology-processor', cfg: 'trs-021@4.0.0', rules: [{ id: '021@4.0.0', cfg: '4.0.0' }, eventFlow] }],
       },
     ]);
+  });
+
+  it('gives up on work that takes longer than its time', async () => {
+    await expect(within(Promise.resolve('done'), 1000, 'too slow')).resolves.toBe('done');
+    await expect(within(new Promise(() => undefined), 10, 'too slow')).rejects.toThrow('too slow');
   });
 
   it("explains a result with the rule config's reason when the rule sent none", () => {

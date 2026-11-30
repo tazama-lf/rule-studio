@@ -17,6 +17,7 @@ import PipelineReport from "./PipelineReport";
 export interface IRulePipeline {
     ruleId?: number
     canBuild: boolean
+    onRunPassed?: () => void
 }
 
 export type StageState = "done" | "current" | "failed" | "pending" | "skipped";
@@ -37,7 +38,7 @@ const ACTIVE = new Set(["queued", "running"]);
 export const stageLabel = (key?: string): string | undefined => STAGES.find((s) => s.key === key)?.label;
 
 export const withBackendHost = (address: string, host = new URL(rulePipelineUrl, window.location.href).hostname): string =>
-    address.replace(/localhost|127\.0\.0\.1|host\.docker\.internal/, host);
+    address.replace(/^(\w+:\/\/)?(?:localhost|127\.0\.0\.1|host\.docker\.internal)(?=[:/]|$)/, `$1${host}`);
 
 export const describeConfig = (config?: RulePipelineConfig): string[] => {
     if (!config) return [];
@@ -120,8 +121,8 @@ const useRulePipelineController = ({ ruleId, canBuild }: IRulePipeline) => {
     const running = build ? ACTIVE.has(build.status) : false
 
     useEffect(() => {
-        setPolling(running)
-    }, [running])
+        if (build) setPolling(ACTIVE.has(build.status))
+    }, [build])
 
     const lastStatus = useRef<{ buildId: string; status: string } | undefined>(undefined)
     useEffect(() => {

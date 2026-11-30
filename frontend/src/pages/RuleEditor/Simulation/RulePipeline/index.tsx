@@ -185,7 +185,7 @@ const RulePipeline = (props: IRulePipeline) => {
                     </Box>
                 }
 
-                <RuleRuns ruleId={props.ruleId} build={build} canRun={values.canBuild} />
+                <RuleRuns ruleId={props.ruleId} build={build} canRun={values.canBuild} onRunPassed={props.onRunPassed} />
             </Box>
         </Section>
     )

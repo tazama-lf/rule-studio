@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { GenericContainer, getContainerRuntimeClient, type StartedTestContainer, Wait } from 'testcontainers';
 import { loadCoreSchema } from '../simulation-studio/ephemeral-env/sql-migrations';
 import type { ImageProfile, TestEnvImages, TestEnvProfile } from './artifact-profile';
-import { ruleNetworkMap, ruleRef, type RuleTarget, ruleTypology } from './rule-target';
+import { ruleNetworkMap, ruleRef, type RuleTarget, ruleTypology, within } from './rule-target';
 import { pullImage } from './rule-pipeline.service';
 import type { RuleAlert, RuleTestEnvStatus } from './rule-pipeline.types';
 import type { TazamaEndpoints } from './rule-runs';
@@ -15,6 +15,7 @@ const EVENT_FLOW = { id: `EFRuP@${EVENT_FLOW_VERSION}`, cfg: 'none' };
 const POSTGRES_PASSWORD = 'test-env';
 const CONNECTED = /Connected to nats/;
 const SWEEP_MS = 60_000;
+const PULL_TIMEOUT_MS = 5 * 60_000;
 
 export interface TestEnv extends TazamaEndpoints {
   msgId?: string;
@@ -383,7 +384,7 @@ export class RuleTestEnvs implements OnModuleInit, OnModuleDestroy {
     const began = Date.now();
     const { images } = this.profile;
     const network = networkOf(id);
-    await pullImage(this.image, ruleImage);
+    await within(pullImage(this.image, ruleImage), PULL_TIMEOUT_MS, `Pulling ${ruleImage} took longer than 5 minutes`);
     const { dockerode } = (await getContainerRuntimeClient()).container;
     await dockerode.createNetwork({ Name: network, Labels: { [TEST_ENV_LABEL]: id } });
     const container = (alias: string, image: string): GenericContainer =>

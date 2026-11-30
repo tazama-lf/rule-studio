@@ -26,7 +26,7 @@ import { RULE_PIPELINE_QUEUE } from '../services/rule-pipeline/rule-pipeline.typ
       defaultJobOptions: {
         attempts: 1,
         removeOnComplete: { age: 7 * 86400, count: 200 },
-        removeOnFail: { age: 7 * 86400 },
+        removeOnFail: { age: 7 * 86400, count: 200 },
       },
     }),
   ],

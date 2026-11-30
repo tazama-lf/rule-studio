@@ -137,6 +137,16 @@ export async function poll<T>(deadline: number, probe: () => Promise<T | undefin
   return await poll(deadline, probe);
 }
 
+export async function within<T>(work: Promise<T>, ms: number, message: string): Promise<T> {
+  const timer = new AbortController();
+  const expired = sleep(ms, undefined, { signal: timer.signal }).then(() => {
+    throw new Error(message);
+  });
+  return await Promise.race([work, expired]).finally(() => {
+    timer.abort();
+  });
+}
+
 export function parse(text: string): unknown {
   try {
     return text ? JSON.parse(text) : undefined;

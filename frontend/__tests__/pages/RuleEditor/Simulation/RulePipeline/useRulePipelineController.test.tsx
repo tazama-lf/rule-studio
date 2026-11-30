@@ -54,6 +54,8 @@ describe('describeConfig', () => {
         expect(withBackendHost('localhost:5055/tazama/rule-902:4.0.0', 'studio.example.org')).toBe('studio.example.org:5055/tazama/rule-902:4.0.0');
         expect(withBackendHost('127.0.0.1:5055/tazama', 'studio.example.org')).toBe('studio.example.org:5055/tazama');
         expect(withBackendHost('harbor.corp/tazama', 'studio.example.org')).toBe('harbor.corp/tazama');
+        expect(withBackendHost('registry.localhost.example.org/team/rule-021:4.0.0', 'studio.example.org')).toBe('registry.localhost.example.org/team/rule-021:4.0.0');
+        expect(withBackendHost('harbor.corp/localhost/rule-021', 'studio.example.org')).toBe('harbor.corp/localhost/rule-021');
     });
 });
 
@@ -144,6 +146,18 @@ describe('useRulePipelineController', () => {
         current = build({ buildId: '8' });
         rerender();
         expect(toast.success).toHaveBeenCalledWith('All tests passed and every requested step worked.');
+        expect(mockGetBuild).toHaveBeenLastCalledWith('8', { skip: false, pollingInterval: 0 });
+    });
+
+    it('stops polling a started build whose first answer is already final', async () => {
+        mockStart.mockReturnValue({ unwrap: () => Promise.resolve(build({ buildId: '8', status: 'queued' })) });
+        mockGetBuild.mockImplementation((id: string) => ({ currentData: id ? build({ buildId: id, status: 'failed' }) : undefined }));
+        const { result, rerender } = renderHook(() => useRulePipelineController({ ruleId: 50, canBuild: true }));
+
+        await act(async () => { await result.current.functions.handleBuild(); });
+        mockLatest = { build: build({ buildId: '8', status: 'failed' }) };
+        rerender();
+
         expect(mockGetBuild).toHaveBeenLastCalledWith('8', { skip: false, pollingInterval: 0 });
     });
 

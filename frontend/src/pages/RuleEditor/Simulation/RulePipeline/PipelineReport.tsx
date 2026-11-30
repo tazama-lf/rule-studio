@@ -24,6 +24,7 @@ const PipelineReport = ({ buildId }: { buildId: string }) => {
         <Box
             component="iframe"
             title="Unit test report"
+            sandbox=""
             srcDoc={data}
             sx={{ width: '100%', height: '70vh', border: '1px solid #e0e0e0', borderRadius: 1 }}
         />

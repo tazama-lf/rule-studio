@@ -419,6 +419,13 @@ const useSimulationController = (props: ISimulation) => {
         open('Test Report', <ViewReport data={data} />, null, { maxWidth: 'xl' })
     }
 
+    const handleRunPassed = useCallback(() => {
+        toggleSimulationExecuted();
+        if (claims.editor === user?.claims) {
+            updateMetadata({ sync: false, test: true, deploy: true, simulation: true });
+        }
+    }, [toggleSimulationExecuted, user?.claims, updateMetadata])
+
     const handleNetworkMap = () => {
         open('View Network Map', <ViewNetworkMap />, null, { maxWidth: 'md' })
     }
@@ -455,6 +462,7 @@ const useSimulationController = (props: ISimulation) => {
             handleDeploy,
             handleReport,
             handleSimulation,
+            handleRunPassed,
             onSubmit: handleSubmit(handleSimulation),
             handleSelect
         }

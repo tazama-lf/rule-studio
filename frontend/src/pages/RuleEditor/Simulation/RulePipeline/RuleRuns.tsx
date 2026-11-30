@@ -13,6 +13,7 @@ interface IRuleRuns {
     ruleId?: number
     build?: RuleBuild
     canRun: boolean
+    onRunPassed?: () => void
 }
 
 type ChipColor = 'success' | 'info' | 'warning' | 'error' | 'default'
@@ -114,8 +115,8 @@ const EvaluationResult = ({ run }: { run: RuleRun }) => {
     )
 }
 
-const RuleRuns = ({ ruleId, build, canRun }: IRuleRuns) => {
-    const { data, refetch } = useGetRuleTestEnvQuery(ruleId as number, { skip: !ruleId, refetchOnMountOrArgChange: true })
+const RuleRuns = ({ ruleId, build, canRun, onRunPassed }: IRuleRuns) => {
+    const { currentData: data, refetch } = useGetRuleTestEnvQuery(ruleId as number, { skip: !ruleId, refetchOnMountOrArgChange: true })
     const [runRule, { isLoading: runningRule }] = useRunRuleMutation()
     const [runEndToEnd, { isLoading: runningEndToEnd }] = useRunEndToEndMutation()
     const [stopTestEnv, { isLoading: stopping }] = useStopTestEnvMutation()
@@ -140,8 +141,12 @@ const RuleRuns = ({ ruleId, build, canRun }: IRuleRuns) => {
     }
 
     const report = (run: RuleRun) => {
-        if (run.ok) toast.success(`${run.kind === 'rule' ? 'Rule' : 'End to end'}: ${describeResult(run.result, run.reason)}`)
-        else toast.error(run.error ?? 'The run failed')
+        if (!run.ok) {
+            toast.error(run.error ?? 'The run failed')
+            return
+        }
+        toast.success(`${run.kind === 'rule' ? 'Rule' : 'End to end'}: ${describeResult(run.result, run.reason)}`)
+        onRunPassed?.()
     }
 
     return (

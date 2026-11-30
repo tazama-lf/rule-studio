@@ -164,6 +164,16 @@ describe('useSimulationController', () => {
             expect(renderHook(() => useSimulationController({})).result.current.values.ruleId).toBeUndefined();
         });
 
+        it('makes the rule ready for approval when a pipeline run passes', () => {
+            const { result } = renderHook(() => useSimulationController({ data: mockData }));
+            expect(result.current.values.sentForApproval).toBe(false);
+
+            act(() => { result.current.functions.handleRunPassed(); });
+
+            expect(result.current.values.sentForApproval).toBe(true);
+            expect(mockUpdateMetadata).toHaveBeenCalledWith({ id: 'rule-123', body: { metadata: { sync: false, test: true, deploy: true, simulation: true } } });
+        });
+
         it('should extract data from props when provided', () => {
             const propsData = { id: 'prop-rule-456' };
             const { result } = renderHook(() => useSimulationController({ data: propsData }));
