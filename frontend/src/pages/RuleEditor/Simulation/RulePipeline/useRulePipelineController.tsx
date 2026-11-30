@@ -109,12 +109,11 @@ export const describeProblem = (error?: string): BuildProblem | undefined => {
 
 const useRulePipelineController = ({ ruleId, canBuild }: IRulePipeline) => {
     const { open } = useModal()
-    const [startedBuild, setStartedBuild] = useState<{ ruleId: number; buildId: string }>()
 
     const { data: config } = useGetPipelineConfigQuery()
     const { currentData: latest } = useGetLatestRuleBuildQuery(ruleId as number, { skip: !ruleId, refetchOnMountOrArgChange: true })
     const [startRuleBuild, { isLoading: starting }] = useStartRuleBuildMutation()
-    const buildId = startedBuild && startedBuild.ruleId === ruleId ? startedBuild.buildId : latest?.build?.buildId
+    const buildId = latest?.build?.buildId
 
     const [polling, setPolling] = useState(false)
     const { currentData: build } = useGetRuleBuildQuery(buildId as string, { skip: !buildId, pollingInterval: polling ? 2000 : 0 })
@@ -141,7 +140,6 @@ const useRulePipelineController = ({ ruleId, canBuild }: IRulePipeline) => {
         const started = await startRuleBuild(ruleId).unwrap().catch(() => undefined)
         if (!started) return
         lastStatus.current = { buildId: started.buildId, status: started.status }
-        setStartedBuild({ ruleId, buildId: started.buildId })
         setPolling(true)
     }, [ruleId, startRuleBuild])
 

@@ -131,6 +131,8 @@ describe('useRulePipelineController', () => {
 
         current = build({ buildId: '8', status: 'queued' });
         await act(async () => { await result.current.functions.handleBuild(); });
+        mockLatest = { build: current };
+        rerender();
 
         expect(mockStart).toHaveBeenCalledWith(50);
         expect(mockGetBuild).toHaveBeenLastCalledWith('8', { skip: false, pollingInterval: 2000 });
@@ -161,12 +163,32 @@ describe('useRulePipelineController', () => {
         mockGetBuild.mockImplementation((id: string) => ({ currentData: id === '8' ? build({ buildId: '8', status: 'running' }) : id ? build({ buildId: id }) : undefined }));
         const { result, rerender } = renderHook(({ ruleId }) => useRulePipelineController({ ruleId, canBuild: true }), { initialProps: { ruleId: 50 } });
         await act(async () => { await result.current.functions.handleBuild(); });
+        mockLatest = { build: build({ buildId: '8', status: 'running' }) };
+        rerender({ ruleId: 50 });
         expect(result.current.values.build?.buildId).toBe('8');
 
         mockLatest = { build: build({ buildId: '9', ruleDbId: 51 }) };
         rerender({ ruleId: 51 });
         expect(result.current.values.build?.buildId).toBe('9');
         expect(toast.success).not.toHaveBeenCalled();
+    });
+
+    it('shows the newest build when returning to a rule, even one started elsewhere', async () => {
+        mockStart.mockReturnValue({ unwrap: () => Promise.resolve(build({ buildId: '8', status: 'queued' })) });
+        const latestOf: Record<number, unknown> = { 50: { build: null }, 51: { build: build({ buildId: '9', ruleDbId: 51 }) } };
+        mockGetLatest.mockImplementation((ruleId: unknown) => ({ currentData: latestOf[ruleId as number] }));
+        mockGetBuild.mockImplementation((id: string) => ({ currentData: id ? build({ buildId: id }) : undefined }));
+        const { result, rerender } = renderHook(({ ruleId }) => useRulePipelineController({ ruleId, canBuild: true }), { initialProps: { ruleId: 50 } });
+        await act(async () => { await result.current.functions.handleBuild(); });
+        latestOf[50] = { build: build({ buildId: '8' }) };
+        rerender({ ruleId: 50 });
+        expect(result.current.values.build?.buildId).toBe('8');
+
+        rerender({ ruleId: 51 });
+        expect(result.current.values.build?.buildId).toBe('9');
+        latestOf[50] = { build: build({ buildId: '10' }) };
+        rerender({ ruleId: 50 });
+        expect(result.current.values.build?.buildId).toBe('10');
     });
 
     it("shows no build of the previous rule while the new rule's builds load", () => {
