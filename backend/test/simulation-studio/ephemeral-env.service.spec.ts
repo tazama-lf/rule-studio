@@ -519,6 +519,28 @@ describe('EphemeralEnvService', () => {
       }
     });
 
+    it('pulls a private Docker Hub image with the credentials before the public Docker Hub lookup', async () => {
+      const image = 'tazamaorg/rule-901:rc';
+      const settings = { IMAGE_NAMESPACE: 'tazamaorg', IMAGE_REGISTRY_USERNAME: 'robot', IMAGE_REGISTRY_TOKEN: 'secret' };
+      const saved = Object.fromEntries(Object.keys(settings).map((key) => [key, process.env[key]]));
+      Object.assign(process.env, settings);
+      (service as any).simulations.set('pg-ready', makeSimEntry({ status: SimulationStatus.POSTGRES_UP, image }));
+      mockContainerStart.mockResolvedValue(makeStartedContainer({ 4222: 44220, 8222: 82220, 6379: 63790, 4000: 40000 }));
+      mockImageExists.mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+      mockFetch.mockResolvedValue({ ok: false, status: 404 } as Response);
+
+      try {
+        await expect(service.spawnRuntime('pg-ready')).resolves.toMatchObject({ status: SimulationStatus.UP });
+        expect(pullImage).toHaveBeenCalledWith(expect.objectContaining({ username: 'robot', password: 'secret' }), image);
+        expect(mockFetch).not.toHaveBeenCalled();
+      } finally {
+        for (const [key, value] of Object.entries(saved)) {
+          if (value === undefined) delete process.env[key];
+          else process.env[key] = value;
+        }
+      }
+    });
+
     it('skips the Docker Hub lookup when the image already exists on this Docker host', async () => {
       (service as any).simulations.set('pg-ready', makeSimEntry({ status: SimulationStatus.POSTGRES_UP, image: 'tazama/rule-901:rc' }));
       mockImageExists.mockResolvedValue(true);

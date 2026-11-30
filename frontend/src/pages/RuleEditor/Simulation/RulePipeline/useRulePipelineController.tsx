@@ -112,12 +112,12 @@ const useRulePipelineController = ({ ruleId, canBuild }: IRulePipeline) => {
     const [startedBuild, setStartedBuild] = useState<{ ruleId: number; buildId: string }>()
 
     const { data: config } = useGetPipelineConfigQuery()
-    const { data: latest } = useGetLatestRuleBuildQuery(ruleId as number, { skip: !ruleId, refetchOnMountOrArgChange: true })
+    const { currentData: latest } = useGetLatestRuleBuildQuery(ruleId as number, { skip: !ruleId, refetchOnMountOrArgChange: true })
     const [startRuleBuild, { isLoading: starting }] = useStartRuleBuildMutation()
     const buildId = startedBuild && startedBuild.ruleId === ruleId ? startedBuild.buildId : latest?.build?.buildId
 
     const [polling, setPolling] = useState(false)
-    const { data: build } = useGetRuleBuildQuery(buildId as string, { skip: !buildId, pollingInterval: polling ? 2000 : 0 })
+    const { currentData: build } = useGetRuleBuildQuery(buildId as string, { skip: !buildId, pollingInterval: polling ? 2000 : 0 })
     const running = build ? ACTIVE.has(build.status) : false
 
     useEffect(() => {

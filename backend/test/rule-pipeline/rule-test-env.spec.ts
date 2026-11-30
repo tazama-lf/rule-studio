@@ -255,19 +255,26 @@ describe('RuleTestEnvs', () => {
     expect(mockStarted.filter((s) => s.aliases[0] === 'postgres').at(-1)?.files[1].content).toBe(seedSql(changed));
   });
 
-  it('removes an environment that was stopped while it started, and fails its run', async () => {
+  it('stops an environment that is still starting only once what it created is removed, and fails its run', async () => {
     const testEnvs = envs();
     const pulled = gate();
     (pullImage as jest.Mock<() => Promise<void>>).mockReturnValueOnce(pulled.wait);
     const starting = testEnvs.acquire(target, image, 'u1');
-    await expect(testEnvs.stopRule(target, 'u1')).resolves.toBe(true);
-    mockRemoved.length = 0;
+    const failed = expect(starting).rejects.toThrow('The test environment was stopped before it was ready');
+    let stopped = false;
+    const stopping = testEnvs.stopRule(target, 'u1').then((result) => {
+      stopped = true;
+      return result;
+    });
+    await flush();
+    expect(stopped).toBe(false);
+    expect(testEnvs.status(target, 'u1')).toBeUndefined();
 
     pulled.open();
-    await expect(starting).rejects.toThrow('The test environment was stopped before it was ready');
+    await expect(stopping).resolves.toBe(true);
     const [network] = networks();
     expect(mockRemoved).toEqual(expect.arrayContaining([`${idOf(network)}-container`, network]));
-    expect(testEnvs.status(target, 'u1')).toBeUndefined();
+    await failed;
   });
 
   it('waits for every container of a group to start or fail before it removes the environment', async () => {

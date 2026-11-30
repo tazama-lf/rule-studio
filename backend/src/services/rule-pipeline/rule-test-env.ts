@@ -275,7 +275,7 @@ export class RuleTestEnvs implements OnModuleInit, OnModuleDestroy {
     const own = (): Env | undefined => (this.envs.get(key)?.id === id ? this.envs.get(key) : undefined);
     const ready = Promise.all(
       replaced.map(async (old) => {
-        await this.remove(old.id);
+        await this.stop(old);
       }),
     )
       .then(async () => await this.start(id, target, image, seed))
@@ -357,6 +357,7 @@ export class RuleTestEnvs implements OnModuleInit, OnModuleDestroy {
   private async stop(env: Env): Promise<void> {
     if (this.envs.get(env.key) === env) this.envs.delete(env.key);
     this.logger.log(`Stopping test environment ${env.id} of ${env.rule}`);
+    await env.ready.catch(() => undefined);
     await this.remove(env.id);
   }
 

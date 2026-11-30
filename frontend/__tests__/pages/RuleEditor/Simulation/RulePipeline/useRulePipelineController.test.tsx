@@ -8,12 +8,13 @@ jest.mock('react-hot-toast', () => ({ __esModule: true, default: { success: jest
 
 const mockStart = jest.fn();
 const mockGetBuild = jest.fn();
+const mockGetLatest = jest.fn((..._args: unknown[]) => ({ currentData: mockLatest }));
 let mockConfig: unknown;
 let mockLatest: unknown;
 jest.mock('../../../../../src/redux/Api/RulePipeline', () => ({
     rulePipelineUrl: 'http://api/rule-pipeline',
     useGetPipelineConfigQuery: () => ({ data: mockConfig }),
-    useGetLatestRuleBuildQuery: () => ({ data: mockLatest }),
+    useGetLatestRuleBuildQuery: (...args: unknown[]) => mockGetLatest(...args),
     useStartRuleBuildMutation: () => [mockStart, { isLoading: false }],
     useGetRuleBuildQuery: (...args: unknown[]) => mockGetBuild(...args),
 }));
@@ -107,12 +108,13 @@ describe('useRulePipelineController', () => {
         jest.clearAllMocks();
         mockConfig = config;
         mockLatest = { build: null };
-        mockGetBuild.mockReturnValue({ data: undefined });
+        mockGetBuild.mockReturnValue({ currentData: undefined });
+        mockGetLatest.mockImplementation(() => ({ currentData: mockLatest }));
     });
 
     it('shows the latest build of the rule when the tab opens', () => {
         mockLatest = { build: build() };
-        mockGetBuild.mockImplementation((id: string) => ({ data: id ? build() : undefined }));
+        mockGetBuild.mockImplementation((id: string) => ({ currentData: id ? build() : undefined }));
 
         const { result } = renderHook(() => useRulePipelineController({ ruleId: 50, canBuild: true }));
 
@@ -124,7 +126,7 @@ describe('useRulePipelineController', () => {
     it('starts a build and polls it until it finishes, then says how it went', async () => {
         mockStart.mockReturnValue({ unwrap: () => Promise.resolve(build({ buildId: '8', status: 'queued' })) });
         let current: RuleBuild | undefined;
-        mockGetBuild.mockImplementation((id: string) => ({ data: id ? current : undefined }));
+        mockGetBuild.mockImplementation((id: string) => ({ currentData: id ? current : undefined }));
         const { result, rerender } = renderHook(() => useRulePipelineController({ ruleId: 50, canBuild: true }));
 
         current = build({ buildId: '8', status: 'queued' });
@@ -145,7 +147,7 @@ describe('useRulePipelineController', () => {
 
     it('follows the latest build of the rule instead of keeping a cached one', () => {
         mockLatest = { build: build({ buildId: '7' }) };
-        mockGetBuild.mockImplementation((id: string) => ({ data: id ? build({ buildId: id }) : undefined }));
+        mockGetBuild.mockImplementation((id: string) => ({ currentData: id ? build({ buildId: id }) : undefined }));
         const { result, rerender } = renderHook(() => useRulePipelineController({ ruleId: 50, canBuild: true }));
         expect(result.current.values.build?.buildId).toBe('7');
 
@@ -156,7 +158,7 @@ describe('useRulePipelineController', () => {
 
     it("shows the other rule's latest build when the rule changes, without reporting the build it leaves", async () => {
         mockStart.mockReturnValue({ unwrap: () => Promise.resolve(build({ buildId: '8', status: 'queued' })) });
-        mockGetBuild.mockImplementation((id: string) => ({ data: id === '8' ? build({ buildId: '8', status: 'running' }) : id ? build({ buildId: id }) : undefined }));
+        mockGetBuild.mockImplementation((id: string) => ({ currentData: id === '8' ? build({ buildId: '8', status: 'running' }) : id ? build({ buildId: id }) : undefined }));
         const { result, rerender } = renderHook(({ ruleId }) => useRulePipelineController({ ruleId, canBuild: true }), { initialProps: { ruleId: 50 } });
         await act(async () => { await result.current.functions.handleBuild(); });
         expect(result.current.values.build?.buildId).toBe('8');
@@ -167,9 +169,25 @@ describe('useRulePipelineController', () => {
         expect(toast.success).not.toHaveBeenCalled();
     });
 
+    it("shows no build of the previous rule while the new rule's builds load", () => {
+        mockLatest = { build: build({ buildId: '7' }) };
+        mockGetBuild.mockImplementation((id: string) => ({ currentData: id ? build({ buildId: id }) : undefined }));
+        const { result, rerender } = renderHook(({ ruleId }) => useRulePipelineController({ ruleId, canBuild: true }), { initialProps: { ruleId: 50 } });
+        expect(result.current.values.build?.buildId).toBe('7');
+
+        mockGetLatest.mockImplementation((ruleId: unknown) => (ruleId === 51 ? { data: mockLatest, currentData: undefined } : { currentData: mockLatest }));
+        rerender({ ruleId: 51 });
+        expect(result.current.values.build).toBeUndefined();
+
+        mockLatest = { build: build({ buildId: '9', ruleDbId: 51 }) };
+        mockGetLatest.mockImplementation(() => ({ currentData: mockLatest }));
+        rerender({ ruleId: 51 });
+        expect(result.current.values.build?.buildId).toBe('9');
+    });
+
     it('opens the report and downloads the package with the user token', async () => {
         mockLatest = { build: build() };
-        mockGetBuild.mockImplementation((id: string) => ({ data: id ? build() : undefined }));
+        mockGetBuild.mockImplementation((id: string) => ({ currentData: id ? build() : undefined }));
         const fetchMock = jest.fn().mockResolvedValue({ ok: true, blob: () => Promise.resolve(new Blob(['tgz'])) });
         global.fetch = fetchMock as unknown as typeof fetch;
         URL.createObjectURL = jest.fn(() => 'blob:x');
@@ -186,7 +204,7 @@ describe('useRulePipelineController', () => {
 
     it('reports a failed download', async () => {
         mockLatest = { build: build() };
-        mockGetBuild.mockImplementation((id: string) => ({ data: id ? build() : undefined }));
+        mockGetBuild.mockImplementation((id: string) => ({ currentData: id ? build() : undefined }));
         global.fetch = jest.fn().mockResolvedValue({ ok: false, status: 404 }) as unknown as typeof fetch;
         const { result } = renderHook(() => useRulePipelineController({ ruleId: 50, canBuild: true }));
 

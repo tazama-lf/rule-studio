@@ -204,8 +204,8 @@ export class EphemeralEnvService implements OnModuleDestroy {
     const ruleBaseName = ruleName.replace(/^rule-/, '');
 
     this.logger.log(`[${name}] spawnRuntime: ${ruleImage}`);
-    await this.assertImageExists(ruleImage);
     await this.pullWithCredentials(ruleImage);
+    await this.assertImageExists(ruleImage);
 
     // eslint-disable-next-line no-useless-catch -- We want to log the original error before throwing, and we also want to ensure any error during logging doesn't prevent cleanup
     try {
