@@ -16,7 +16,7 @@ jest.mock('../../../src/utils/Common/helpers', () => ({
 
 // ─── Imports ──────────────────────────────────────────────────────────────────
 
-import { generateTypeScriptCode, generateTestCaseCode } from '../../../src/utils/Flow/CodeGenerator';
+import { aliasTransaction, generateTypeScriptCode, generateTestCaseCode } from '../../../src/utils/Flow/CodeGenerator';
 import { getNodeTemplate, getApiNodes } from '../../../src/utils/Flow/nodeTemplateService';
 import { getNodesInBranch } from '../../../src/utils/Common/helpers';
 import type { Node, Edge } from '@xyflow/react';
@@ -132,6 +132,24 @@ describe('generateTestCaseCode (utils/Flow/CodeGenerator)', () => {
       const result = generateTestCaseCode([], []);
       expect(typeof result).toBe('string');
     });
+  });
+});
+
+describe('aliasTransaction', () => {
+  it('points references to req.transaction at the typed transaction, but keeps string literals and other receivers', () => {
+    const code = [
+      'const status = req.transaction.FIToFIPmtSts;',
+      'const path = "req.transaction";',
+      "const quoted = 'say \\'req.transaction\\'';",
+      'const other = message.req.transaction;',
+    ].join('\n');
+
+    expect(aliasTransaction(code).split('\n')).toEqual([
+      'const status = transaction.FIToFIPmtSts;',
+      'const path = "req.transaction";',
+      "const quoted = 'say \\'req.transaction\\'';",
+      'const other = message.req.transaction;',
+    ]);
   });
 });
 

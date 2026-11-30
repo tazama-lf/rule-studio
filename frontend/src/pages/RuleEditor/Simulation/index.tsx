@@ -121,7 +121,7 @@ const Simulation = (props: ISimulation) => {
                 }
             </Box>
             {isRulePipelineEnabled &&
-                <RulePipeline ruleId={Number(props.data?.id) || undefined} canBuild={claims.editor === values?.claim} />
+                <RulePipeline ruleId={values?.ruleId} canBuild={claims.editor === values?.claim} />
             }
             {!isRulePipelineEnabled &&
                 <Section header={'Simulation Scope'} subHeader={'Select the scope of your simulation to determine required inputs and runtime cost'}>

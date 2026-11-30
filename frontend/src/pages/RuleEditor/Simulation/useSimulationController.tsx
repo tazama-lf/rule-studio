@@ -426,6 +426,7 @@ const useSimulationController = (props: ISimulation) => {
 
     return {
         values: {
+            ruleId: Number(data?.id) || undefined,
             claim: user?.claims,
             status: data?.status,
             uploading: repoLoading || uploading,

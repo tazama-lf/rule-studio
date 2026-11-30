@@ -52,6 +52,7 @@ describe('Simulation Component', () => {
 
     const defaultMockReturn = {
         values: {
+            ruleId: 50,
             claim: 'editor',
             status: 'STATUS_01_IN_PROGRESS',
             uploading: false,
@@ -101,10 +102,11 @@ describe('Simulation Component', () => {
 
         it('replaces Sync, Deploy and the GitHub report with Build & Test when the pipeline is on', () => {
             mockUseFeatureFlags.mockReturnValue(flags(true));
+            mockUseSimulationController.mockReturnValue({ ...defaultMockReturn, values: { ...defaultMockReturn.values, ruleId: 24 } });
 
             render(<Simulation data={{ id: 50 }} />);
 
-            expect(screen.getByTestId('rule-pipeline')).toHaveTextContent('pipeline for rule 50 · canBuild true');
+            expect(screen.getByTestId('rule-pipeline')).toHaveTextContent('pipeline for rule 24 · canBuild true');
             expect(screen.queryByText('Sync On Github')).not.toBeInTheDocument();
             expect(screen.queryByText('Deploy Rule')).not.toBeInTheDocument();
             expect(screen.queryByText('View Test Report')).not.toBeInTheDocument();

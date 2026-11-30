@@ -155,6 +155,15 @@ describe('useSimulationController', () => {
             expect(result.current.values.result).toBeNull();
         });
 
+        it('resolves the rule id from the stored rule before the props', () => {
+            mockExtractData.mockImplementation((key: string) => (key === 'trs_rule' ? { ...mockData, id: 24 } : null));
+            expect(renderHook(() => useSimulationController({ data: { id: 50 } })).result.current.values.ruleId).toBe(24);
+
+            mockExtractData.mockImplementation(() => null);
+            expect(renderHook(() => useSimulationController({ data: { id: 50 } })).result.current.values.ruleId).toBe(50);
+            expect(renderHook(() => useSimulationController({})).result.current.values.ruleId).toBeUndefined();
+        });
+
         it('should extract data from props when provided', () => {
             const propsData = { id: 'prop-rule-456' };
             const { result } = renderHook(() => useSimulationController({ data: propsData }));
