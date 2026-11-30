@@ -81,6 +81,20 @@ describe('createGitProvider', () => {
       expect(writes[1].body).toEqual({ message: 'sync', branch: 'staging', content: Buffer.from('test').toString('base64') });
     });
 
+    it('adds the profile branch to an existing repository that lacks it', async () => {
+      route([
+        ['GET http://gitea:3000/api/v1/repos/tazama-rules/rule-903/branches/staging', reply(404)],
+        ['GET http://gitea:3000/api/v1/repos/tazama-rules/rule-903', reply(200, { html_url: 'http://gitea/r', default_branch: 'main' })],
+        ['POST http://gitea:3000/api/v1/repos/tazama-rules/rule-903/branches', reply(201)],
+      ]);
+
+      await expect(createGitProvider(gitea)!.ensureRepo('rule-903')).resolves.toEqual({ created: false, url: 'http://gitea/r' });
+      expect(calls().at(-1)).toMatchObject({
+        key: 'POST http://gitea:3000/api/v1/repos/tazama-rules/rule-903/branches',
+        body: { new_branch_name: 'staging', old_branch_name: 'main' },
+      });
+    });
+
     it('reports the server response when a call fails', async () => {
       route([['GET http://gitea:3000/api/v1/repos/tazama-rules/rule-903', reply(500, { message: 'boom' })]]);
 
@@ -106,6 +120,26 @@ describe('createGitProvider', () => {
         body: { ref: 'refs/heads/staging', sha: 'init' },
         auth: 'Bearer tok',
       });
+    });
+
+    it('branches the profile branch off an existing repository only when it is missing', async () => {
+      route([
+        ['GET https://api.github.com/repos/acme/rule-903/branches/staging', reply(404)],
+        ['GET https://api.github.com/repos/acme/rule-903/git/ref/heads/main', reply(200, { object: { sha: 'head' } })],
+        ['GET https://api.github.com/repos/acme/rule-903', reply(200, { html_url: 'https://github.com/acme/rule-903', default_branch: 'main' })],
+        ['POST https://api.github.com/repos/acme/rule-903/git/refs', reply(201)],
+      ]);
+
+      await expect(createGitProvider(github)!.ensureRepo('rule-903')).resolves.toEqual({ created: false, url: 'https://github.com/acme/rule-903' });
+      expect(calls().at(-1)).toMatchObject({ body: { ref: 'refs/heads/staging', sha: 'head' } });
+
+      mockFetch.mockReset();
+      route([
+        ['GET https://api.github.com/repos/acme/rule-903/branches/staging', reply(200)],
+        ['GET https://api.github.com/repos/acme/rule-903', reply(200, { html_url: 'https://github.com/acme/rule-903', default_branch: 'main' })],
+      ]);
+      await createGitProvider(github)!.ensureRepo('rule-903');
+      expect(calls().map((c) => c.key)).toEqual(['GET https://api.github.com/repos/acme/rule-903', 'GET https://api.github.com/repos/acme/rule-903/branches/staging']);
     });
 
     it('uses PUT for new files', async () => {

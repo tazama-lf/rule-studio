@@ -355,11 +355,11 @@ describe('DockerHubService', () => {
   });
 
   describe('with a registry other than Docker Hub', () => {
-    const bootRegistry = async (responses: Response[]) => {
+    const bootRegistry = async (responses: Response[], settings: Record<string, string> = {}) => {
       const fetchMock = jest.fn();
       responses.forEach((r) => fetchMock.mockResolvedValueOnce(r));
       global.fetch = fetchMock;
-      const config = { get: (key: string) => ({ IMAGE_REGISTRY: 'localhost:5055', IMAGE_NAMESPACE: NAMESPACE })[key] };
+      const config = { get: (key: string) => ({ IMAGE_REGISTRY: 'localhost:5055', IMAGE_NAMESPACE: NAMESPACE, ...settings })[key] };
       const module: TestingModule = await Test.createTestingModule({
         providers: [
           DockerHubService,
@@ -410,6 +410,44 @@ describe('DockerHubService', () => {
     it('reports an unknown rule as not found', async () => {
       await bootRegistry([okResp({}), failResp(404, 'Not Found')]);
       await expect(service.getTagsForRule(TENANT_ID, 'rule-999')).rejects.toBeInstanceOf(NotFoundException);
+    });
+
+    it('uses the namespace without surrounding spaces', async () => {
+      const fetchMock = await bootRegistry(
+        [okResp({}), okResp({ repositories: [`${NAMESPACE}/${TENANT_ID}-rule-021`] }), okResp({ tags: ['4.0.0'] })],
+        { IMAGE_NAMESPACE: ` ${NAMESPACE} ` },
+      );
+      expect((await service.getPublishedRules(TENANT_ID)).rules.map((r) => r.name)).toEqual([`${TENANT_ID}-rule-021`]);
+      await service.getTagsForRule(TENANT_ID, 'rule-021');
+      expect(fetchMock.mock.calls[2][0]).toContain(`/v2/${NAMESPACE}/${TENANT_ID}-rule-021/tags/list`);
+    });
+
+    it('answers a Bearer challenge with a token from its realm, got with the configured credentials', async () => {
+      const challenge = {
+        ok: false,
+        status: 401,
+        statusText: 'Unauthorized',
+        headers: new Headers({ 'WWW-Authenticate': 'Bearer realm="https://harbor.corp/service/token",service="harbor-registry",scope="registry:catalog:*"' }),
+      } as unknown as Response;
+      const fetchMock = await bootRegistry([challenge, okResp({ token: 'bearer-1' }), okResp({})], {
+        IMAGE_REGISTRY: 'harbor.corp',
+        IMAGE_REGISTRY_USERNAME: 'robot',
+        IMAGE_REGISTRY_TOKEN: 'secret',
+      });
+      const basic = `Basic ${Buffer.from('robot:secret').toString('base64')}`;
+
+      expect(service.isReady()).toBe(true);
+      expect(fetchMock.mock.calls[0][1].headers).toEqual({ Authorization: basic });
+      expect(String(fetchMock.mock.calls[1][0])).toBe('https://harbor.corp/service/token?service=harbor-registry&scope=registry%3Acatalog%3A*');
+      expect(fetchMock.mock.calls[1][1].headers).toEqual({ Authorization: basic });
+      expect(fetchMock.mock.calls[2]).toEqual(['https://harbor.corp/v2/', expect.objectContaining({ headers: { Authorization: 'Bearer bearer-1' } })]);
+    });
+
+    it('stays disabled when the registry refuses the credentials without a Bearer challenge', async () => {
+      const refused = { ok: false, status: 401, statusText: 'Unauthorized', headers: new Headers({ 'WWW-Authenticate': 'Basic realm="registry"' }) } as unknown as Response;
+      const fetchMock = await bootRegistry([refused]);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(service.isReady()).toBe(false);
     });
 
     it('stays disabled when the registry does not answer', async () => {

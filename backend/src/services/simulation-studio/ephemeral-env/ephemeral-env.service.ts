@@ -12,6 +12,7 @@ import { FeatureFlagsService } from '../../../common/feature-flags/feature-flags
 import { SimulationInfo, SimulationPorts, SimulationStatus, SpawnOptions } from './interfaces/ephemeral-env.interfaces';
 import { loadSqlMigrations } from './sql-migrations';
 import { imageRef, loadImageRegistry } from '../../../common/image-registry';
+import { pullImage } from '../../rule-pipeline/rule-pipeline.service';
 
 interface SimulationInstance {
   info: SimulationInfo;
@@ -76,6 +77,13 @@ export class EphemeralEnvService implements OnModuleDestroy {
     if (!res.ok) {
       this.logger.warn(`Could not verify image '${image}' on Docker Hub (HTTP ${res.status}), proceeding anyway.`);
     }
+  }
+
+  private async pullWithCredentials(image: string): Promise<void> {
+    const { registry, namespace, username, token } = loadImageRegistry();
+    if (!username || (await (await getContainerRuntimeClient()).image.exists(ImageName.fromString(image)))) return;
+    this.logger.log(`Pulling ${image} with the image registry credentials`);
+    await pullImage({ build: true, registry, namespace, username, password: token }, image);
   }
 
   /**
@@ -197,6 +205,7 @@ export class EphemeralEnvService implements OnModuleDestroy {
 
     this.logger.log(`[${name}] spawnRuntime: ${ruleImage}`);
     await this.assertImageExists(ruleImage);
+    await this.pullWithCredentials(ruleImage);
 
     // eslint-disable-next-line no-useless-catch -- We want to log the original error before throwing, and we also want to ensure any error during logging doesn't prevent cleanup
     try {

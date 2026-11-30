@@ -37,7 +37,7 @@ export class DockerHubService implements OnModuleInit {
       return;
     }
 
-    const namespace = this.configService.get<string>('IMAGE_NAMESPACE');
+    const namespace = this.configService.get<string>('IMAGE_NAMESPACE')?.trim();
     this.registry = loadImageRegistry({
       IMAGE_REGISTRY: this.configService.get<string>('IMAGE_REGISTRY'),
       IMAGE_NAMESPACE: namespace,
@@ -113,12 +113,32 @@ export class DockerHubService implements OnModuleInit {
     return tenantRepository(tenantId, ruleName.trim());
   }
 
-  private async fetchRegistry(path: string): Promise<Response> {
+  private basicAuth(): Record<string, string> {
     const { username, token } = this.registry;
-    const headers: Record<string, string> =
-      username && token ? { Authorization: `Basic ${Buffer.from(`${username}:${token}`).toString('base64')}` } : {};
+    return username && token ? { Authorization: `Basic ${Buffer.from(`${username}:${token}`).toString('base64')}` } : {};
+  }
+
+  private async bearerToken(challenge: string | null): Promise<string | undefined> {
+    if (!challenge?.startsWith('Bearer ')) return undefined;
+    const params = Object.fromEntries([...challenge.matchAll(/(\w+)="([^"]*)"/g)].map(([, key, value]) => [key, value]));
+    if (!params.realm) return undefined;
+    const url = new URL(params.realm);
+    if (params.service) url.searchParams.set('service', params.service);
+    if (params.scope) url.searchParams.set('scope', params.scope);
+    const response = await fetch(url, { headers: this.basicAuth(), signal: AbortSignal.timeout(this.timeoutMs) });
+    if (!response.ok) return undefined;
+    const body = (await response.json()) as { token?: string; access_token?: string };
+    return body.token ?? body.access_token;
+  }
+
+  private async fetchRegistry(path: string): Promise<Response> {
     const url = /^https?:\/\//.test(path) ? path : `${registryApiUrl(this.registry)}${path}`;
-    return await fetch(url, { headers, signal: AbortSignal.timeout(this.timeoutMs) });
+    const get = async (headers: Record<string, string>): Promise<Response> =>
+      await fetch(url, { headers, signal: AbortSignal.timeout(this.timeoutMs) });
+    const response = await get(this.basicAuth());
+    if (response.status !== 401) return response;
+    const bearer = await this.bearerToken(response.headers.get('www-authenticate'));
+    return bearer ? await get({ Authorization: `Bearer ${bearer}` }) : response;
   }
 
   private async pingRegistry(): Promise<void> {

@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, jest } from '@jest/globals';
 import { createHash } from 'node:crypto';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { Readable } from 'node:stream';
@@ -13,6 +13,11 @@ jest.mock('testcontainers', () => ({
 }));
 
 import { GenericContainer, getContainerRuntimeClient } from 'testcontainers';
+
+const mockGit = { ensureRepo: jest.fn<(name: string) => Promise<{ created: boolean; url: string }>>(), pushFiles: jest.fn<() => Promise<void>>() };
+jest.mock('../../src/services/rule-pipeline/git-provider', () => ({
+  createGitProvider: (profile: { kind: string }) => (profile.kind === 'none' ? undefined : mockGit),
+}));
 
 const MockGenericContainer = GenericContainer as jest.MockedClass<typeof GenericContainer>;
 
@@ -267,6 +272,38 @@ describe('RulePipelineService', () => {
       'npm ci timed out',
     );
     expect(mockStop).toHaveBeenCalled();
+  });
+
+  it('mirrors the source to a git repository named after the tenant and rule', async () => {
+    mockGit.ensureRepo.mockResolvedValue({ created: false, url: 'http://gitea/tazama-rules/acme-rule-903' });
+    const pipeline = new RulePipelineService(profile({ RULE_GIT_KIND: 'gitea', RULE_GIT_API_URL: 'http://gitea:3000' }));
+
+    await expect(pipeline.build({ ...source, tenantId: 'ACME' })).resolves.toMatchObject({ gitRepo: 'http://gitea/tazama-rules/acme-rule-903' });
+    await pipeline.build(source);
+
+    expect(mockGit.ensureRepo.mock.calls.map(([name]) => name)).toEqual(['acme-rule-903', 'default-rule-903']);
+    expect(mockGit.pushFiles).toHaveBeenCalledWith('acme-rule-903', expect.any(Array), 'chore: sync rule 903@1.0.0 from Rule Studio');
+  });
+
+  it('keeps the build outcome and removes its directory when the builder cannot be stopped', async () => {
+    mockStop.mockRejectedValue(new Error('docker went away'));
+    const own = { ...source, ruleId: '9031' };
+    const left = (): string[] => readdirSync(tmpdir()).filter((name) => name.startsWith('rule-9031-'));
+
+    await expect(new RulePipelineService(profile()).build(own)).resolves.toMatchObject({ tests: { success: true } });
+    answer({ 'npm ci': failed('npm error code EINTEGRITY') });
+    await expect(new RulePipelineService(profile()).build(own)).rejects.toThrow(RuleBuildError);
+    expect(left()).toEqual([]);
+  });
+
+  it('stops the builder when its setup fails or cannot run', async () => {
+    answer({ 'mkdir -p /out /ctx': failed('chown: permission denied') });
+    await expect(new RulePipelineService(profile()).build(source)).rejects.toThrow('Builder setup failed (exit 1): chown: permission denied');
+    expect(mockStop).toHaveBeenCalledTimes(1);
+
+    mockExec.mockRejectedValueOnce(new Error('container is not running'));
+    await expect(new RulePipelineService(profile()).build(source)).rejects.toThrow('container is not running');
+    expect(mockStop).toHaveBeenCalledTimes(2);
   });
 
   it('fails the build when Docker reports an error inside the build stream', async () => {

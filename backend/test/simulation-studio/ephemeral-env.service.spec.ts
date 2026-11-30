@@ -30,6 +30,9 @@ jest.mock('testcontainers', () => ({
 
 import { GenericContainer, getContainerRuntimeClient, Network, Wait } from 'testcontainers';
 
+jest.mock('../../src/services/rule-pipeline/rule-pipeline.service', () => ({ pullImage: jest.fn() }));
+import { pullImage } from '../../src/services/rule-pipeline/rule-pipeline.service';
+
 const MockGenericContainer = GenericContainer as jest.MockedClass<typeof GenericContainer>;
 const MockNetwork = Network as jest.MockedClass<typeof Network>;
 
@@ -487,6 +490,33 @@ describe('EphemeralEnvService', () => {
       expect(info.status).toBe(SimulationStatus.UP);
       expect(mockFetch).not.toHaveBeenCalled();
       expect(MockGenericContainer).toHaveBeenCalledWith(image);
+      expect(pullImage).not.toHaveBeenCalled();
+    });
+
+    it('pulls a missing rule image with the image registry credentials before starting it', async () => {
+      const image = 'harbor.corp/tazama/rule-901:rc';
+      const settings = { IMAGE_REGISTRY: 'harbor.corp', IMAGE_NAMESPACE: 'tazama', IMAGE_REGISTRY_USERNAME: 'robot', IMAGE_REGISTRY_TOKEN: 'secret' };
+      const saved = Object.fromEntries(Object.keys(settings).map((key) => [key, process.env[key]]));
+      Object.assign(process.env, settings);
+      (service as any).simulations.set('pg-ready', makeSimEntry({ status: SimulationStatus.POSTGRES_UP, image }));
+      mockContainerStart.mockResolvedValue(makeStartedContainer({ 4222: 44220, 8222: 82220, 6379: 63790, 4000: 40000 }));
+
+      try {
+        await service.spawnRuntime('pg-ready');
+        expect(pullImage).toHaveBeenCalledWith({ build: true, registry: 'harbor.corp', namespace: 'tazama', username: 'robot', password: 'secret' }, image);
+        expect((pullImage as jest.Mock).mock.invocationCallOrder[0]).toBeLessThan(MockGenericContainer.mock.invocationCallOrder[0]);
+
+        (pullImage as jest.Mock).mockClear();
+        (service as any).simulations.set('cached', makeSimEntry({ status: SimulationStatus.POSTGRES_UP, image }));
+        mockImageExists.mockResolvedValue(true);
+        await service.spawnRuntime('cached');
+        expect(pullImage).not.toHaveBeenCalled();
+      } finally {
+        for (const [key, value] of Object.entries(saved)) {
+          if (value === undefined) delete process.env[key];
+          else process.env[key] = value;
+        }
+      }
     });
 
     it('skips the Docker Hub lookup when the image already exists on this Docker host', async () => {

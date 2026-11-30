@@ -50,6 +50,7 @@ class RestGitProvider implements GitProvider {
     const existing = await this.request('GET', `/repos/${owner}/${name}`);
     if (existing.ok) {
       const repo = (await existing.json()) as RepoResponse;
+      if (repo.default_branch !== branch && !(await this.hasBranch(name))) await this.createBranch(name, repo.default_branch);
       return { created: false, url: repo.html_url };
     }
     if (existing.status !== 404) await this.fail(existing, `lookup of ${owner}/${name}`);
@@ -57,17 +58,31 @@ class RestGitProvider implements GitProvider {
     const res = await this.request('POST', `/orgs/${owner}/repos`, { name, private: false, auto_init: true, default_branch: branch });
     if (!res.ok) await this.fail(res, `creation of ${owner}/${name}`);
     const repo = (await res.json()) as RepoResponse;
-
-    if (repo.default_branch !== branch) {
-      const head = await this.request('GET', `/repos/${owner}/${name}/git/ref/heads/${repo.default_branch}`);
-      if (!head.ok) await this.fail(head, `read of ${repo.default_branch}`);
-      const { object } = (await head.json()) as { object: { sha: string } };
-      const ref = await this.request('POST', `/repos/${owner}/${name}/git/refs`, { ref: `refs/heads/${branch}`, sha: object.sha });
-      if (!ref.ok) await this.fail(ref, `creation of branch ${branch}`);
-    }
+    if (repo.default_branch !== branch) await this.createBranch(name, repo.default_branch);
 
     this.logger.log(`Created repository ${owner}/${name} on branch ${branch}`);
     return { created: true, url: repo.html_url };
+  }
+
+  private async hasBranch(repo: string): Promise<boolean> {
+    const { owner, branch } = this.profile;
+    const res = await this.request('GET', `/repos/${owner}/${repo}/branches/${branch}`);
+    if (!res.ok && res.status !== 404) await this.fail(res, `lookup of branch ${branch}`);
+    return res.ok;
+  }
+
+  private async createBranch(repo: string, from: string): Promise<void> {
+    const { owner, branch, kind } = this.profile;
+    if (kind === 'gitea') {
+      const res = await this.request('POST', `/repos/${owner}/${repo}/branches`, { new_branch_name: branch, old_branch_name: from });
+      if (!res.ok) await this.fail(res, `creation of branch ${branch}`);
+      return;
+    }
+    const head = await this.request('GET', `/repos/${owner}/${repo}/git/ref/heads/${from}`);
+    if (!head.ok) await this.fail(head, `read of ${from}`);
+    const { object } = (await head.json()) as { object: { sha: string } };
+    const ref = await this.request('POST', `/repos/${owner}/${repo}/git/refs`, { ref: `refs/heads/${branch}`, sha: object.sha });
+    if (!ref.ok) await this.fail(ref, `creation of branch ${branch}`);
   }
 
   async pushFiles(repo: string, files: GitFile[], message: string): Promise<void> {

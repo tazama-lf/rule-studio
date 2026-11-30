@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { promisify } from 'node:util';
 import { type ExecResult, GenericContainer, getContainerRuntimeClient, type StartedTestContainer } from 'testcontainers';
-import { isDockerHub } from '../../common/image-registry';
+import { isDockerHub, tenantRepository } from '../../common/image-registry';
 import { type ArtifactProfile, type ImageProfile, ruleImageRef } from './artifact-profile';
 import { createGitProvider } from './git-provider';
 import { assertValidRuleSource, prepareExecuter, prepareWorkspace, type RuleSource } from './rule-workspace';
@@ -137,7 +137,9 @@ export class RulePipelineService {
     } catch (err) {
       throw new RuleBuildError((err as Error).message, result, current, { cause: err });
     } finally {
-      await builder?.stop();
+      await builder?.stop().catch((err: unknown) => {
+        this.logger.warn(`[${tag}] Stopping the builder failed: ${(err as Error).message}`);
+      });
       rmSync(tmp, { recursive: true, force: true });
     }
   }
@@ -146,7 +148,7 @@ export class RulePipelineService {
     const git = createGitProvider(this.profile.git);
     if (!git) return undefined;
 
-    const repo = `rule-${source.ruleId}`;
+    const repo = tenantRepository(source.tenantId ?? 'DEFAULT', `rule-${source.ruleId}`);
     const { url } = await git.ensureRepo(repo);
     await git.pushFiles(
       repo,
@@ -175,12 +177,14 @@ export class RulePipelineService {
       : container.withExtraHosts([{ host: 'host.docker.internal', ipAddress: 'host-gateway' }]);
     const started = await container.start();
     const owned = ['/work', '/exec', '/out', '/ctx', ...(cacheDir ? [`${BUILDER_HOME}/.npm`] : [])].join(' ');
-    const setup = await started.exec(['sh', '-c', `mkdir -p /out /ctx && chown -R ${BUILDER_USER} ${owned}`]);
-    if (setup.exitCode !== 0) {
-      await started.stop();
-      throw new Error(`Builder setup failed (exit ${setup.exitCode}): ${setup.output}`);
+    try {
+      const setup = await started.exec(['sh', '-c', `mkdir -p /out /ctx && chown -R ${BUILDER_USER} ${owned}`]);
+      if (setup.exitCode !== 0) throw new Error(`Builder setup failed (exit ${setup.exitCode}): ${setup.output}`);
+      return started;
+    } catch (err) {
+      await started.stop().catch(() => undefined);
+      throw err;
     }
-    return started;
   }
 
   private async exec(container: StartedTestContainer, command: string, timeoutMs: number, what: string): Promise<ExecResult> {
