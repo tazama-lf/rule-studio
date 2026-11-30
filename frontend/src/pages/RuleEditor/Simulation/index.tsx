@@ -259,14 +259,16 @@ const Simulation = (props: ISimulation) => {
                                 />
                                 : null
                     }
-                    <Button
-                        height="40px"
-                        width="170px"
-                        type="secondary"
-                        size="md"
-                        text="Next"
-                        onClick={functions.handleNext}
-                    />
+                    {!isRulePipelineEnabled &&
+                        <Button
+                            height="40px"
+                            width="170px"
+                            type="secondary"
+                            size="md"
+                            text="Next"
+                            onClick={functions.handleNext}
+                        />
+                    }
                 </Box>
 
             </Box>

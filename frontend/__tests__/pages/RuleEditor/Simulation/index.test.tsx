@@ -110,6 +110,7 @@ describe('Simulation Component', () => {
             expect(screen.queryByText('Sync On Github')).not.toBeInTheDocument();
             expect(screen.queryByText('Deploy Rule')).not.toBeInTheDocument();
             expect(screen.queryByText('View Test Report')).not.toBeInTheDocument();
+            expect(screen.queryByText('Next')).not.toBeInTheDocument();
         });
 
         it('drops the old simulation scope and its Run Simulation button when the pipeline is on', () => {

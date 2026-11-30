@@ -1,5 +1,6 @@
 import { useCallback, useMemo, useState } from "react"
 import { useSearchParams } from "react-router-dom"
+import { useFeatureFlags } from "../../hooks/useFeatureFlags"
 import { extractData } from "../../utils/Common/storage"
 import { claims, Tabs } from "../../utils/Constants/data"
 import { TabContext } from "./TabContext"
@@ -13,17 +14,17 @@ export const TabProvider = ({ children }: TabProviderProps) => {
     const [searchParams, setSearchParams] = useSearchParams()
     const tabFromUrl = searchParams.get('tab') ?? Tabs[0].value
     const user = extractData('user')
+    const { isRulePipelineEnabled } = useFeatureFlags()
 
     const [selectedTab, setSelectedTab] = useState<string>(tabFromUrl)
     const [enabledTabs, setEnabledTabs] = useState<string[]>([Tabs[0].value])
 
 
-    const filteredTabs = useMemo(() => {
-        if (user?.claims !== claims.editor) {
-            return Tabs.filter(tab => tab.value !== 'parser')
-        }
-        return Tabs
-    }, [user?.claims])
+    const filteredTabs = useMemo(() => Tabs.filter((tab) => {
+        if (tab.value === 'parser') return user?.claims === claims.editor
+        if (tab.value === 'history') return !isRulePipelineEnabled
+        return true
+    }), [user?.claims, isRulePipelineEnabled])
 
 
     const handleSetSelectedTab = useCallback((tab: string) => {
