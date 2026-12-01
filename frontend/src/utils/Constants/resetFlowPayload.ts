@@ -20,21 +20,17 @@ export const RESET_FLOW_PAYLOAD = {
           { id: "nested-node-4", type: "ThrowError", label: "Throw Error", params: { text: "'Invalid config provided - bands not provided'" }, position: { x: 357.1629555594102, y: 160.31778919890132 } },
           { id: "nested-node-5", type: "If", label: "If Condition", params: { conditions: "[{\"type\":\"if\",\"condition\":\"!{{ RuleConfig.config.exitConditions }}\"}]" }, position: { x: 91.33045264251172, y: 274.71292365084537 } },
           { id: "nested-node-6", type: "ThrowError", label: "Throw Error", params: { text: "'Invalid config provided - exitConditions not provided'" }, position: { x: 352.8050456755266, y: 319.5604549025939 } },
-          { id: "nested-node-7", type: "If", label: "If Condition", params: { conditions: "[{\"type\":\"if\",\"condition\":\"!{{ RuleConfig.config.parameters }} || typeof {{ RuleConfig.config.parameters.tolerance }} != 'number'\"}]" }, position: { x: 92.6045206916749, y: 442.52701305199736 } },
-          { id: "nested-node-8", type: "ThrowError", label: "Throw Error", params: { text: "'Invalid config provided - tolerance parameter not provided or invalid type'" }, position: { x: 348.6045206916749, y: 492.5270130519973 } },
-          { id: "nested-node-37", type: "SetVariable", label: "Set Variable", params: { name: "countOfMatchingAmounts", declarationType: "var", dataType: "any", value: "" }, position: { x: 91.62772402136466, y: 618.726902204744 } },
-          { id: "nested-node-36", type: "DetermineOutcome", label: "Determine Outcome", params: { argument1: "countOfMatchingAmounts", argument2: "ruleConfig", argument3: "ruleRes" }, position: { x: 90.84335068378368, y: 783.7986348876625 } },
-          { id: "nested-node-2", type: "End", label: "End", params: {}, position: { x: 91.08211414224945, y: 955.9019925547354 } }
+          { id: "nested-node-37", type: "SetVariable", label: "Set Variable", params: { name: "value", declarationType: "const", dataType: "number", value: "0" }, position: { x: 92.6045206916749, y: 442.52701305199736 } },
+          { id: "nested-node-36", type: "DetermineOutcome", label: "Determine Outcome", params: { argument1: "value", argument2: "ruleConfig", argument3: "ruleRes" }, position: { x: 90.84335068378368, y: 610 } },
+          { id: "nested-node-2", type: "End", label: "End", params: {}, position: { x: 91.08211414224945, y: 780 } }
         ],
         edges: [
           { id: "xy-edge__nested-node-1source-nested-node-3target", source: "nested-node-1", target: "nested-node-3", sourceHandle: "source", targetHandle: "target", style: { stroke: "#555", strokeWidth: 2 } },
           { id: "xy-edge__nested-node-3if-nested-node-4target", source: "nested-node-3", target: "nested-node-4", sourceHandle: "if", targetHandle: "target", label: "if", style: { stroke: "#4caf50", strokeWidth: 2 } },
           { id: "xy-edge__nested-node-3exit-nested-node-5target", source: "nested-node-3", target: "nested-node-5", sourceHandle: "exit", targetHandle: "target", label: "exit", style: { stroke: "#000000", strokeWidth: 2 } },
           { id: "xy-edge__nested-node-5if-nested-node-6target", source: "nested-node-5", target: "nested-node-6", sourceHandle: "if", targetHandle: "target", label: "if", style: { stroke: "#4caf50", strokeWidth: 2 } },
-          { id: "xy-edge__nested-node-5exit-nested-node-7target", source: "nested-node-5", target: "nested-node-7", sourceHandle: "exit", targetHandle: "target", label: "exit", style: { stroke: "#000000", strokeWidth: 2 } },
-          { id: "xy-edge__nested-node-7if-nested-node-8target", source: "nested-node-7", target: "nested-node-8", sourceHandle: "if", targetHandle: "target", label: "if", style: { stroke: "#4caf50", strokeWidth: 2 } },
+          { id: "xy-edge__nested-node-5exit-nested-node-37target", source: "nested-node-5", target: "nested-node-37", sourceHandle: "exit", targetHandle: "target", label: "exit", style: { stroke: "#000000", strokeWidth: 2 } },
           { id: "xy-edge__nested-node-36source-nested-node-2target", source: "nested-node-36", target: "nested-node-2", sourceHandle: "source", targetHandle: "target", style: { stroke: "#555", strokeWidth: 2 } },
-          { id: "xy-edge__nested-node-7exit-nested-node-37target", source: "nested-node-7", target: "nested-node-37", sourceHandle: "exit", targetHandle: "target", label: "exit", style: { stroke: "#000000", strokeWidth: 2 } },
           { id: "xy-edge__nested-node-37source-nested-node-36target", source: "nested-node-37", target: "nested-node-36", sourceHandle: "source", targetHandle: "target", style: { stroke: "#555", strokeWidth: 2 } }
         ]
       }

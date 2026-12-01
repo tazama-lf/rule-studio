@@ -15,7 +15,7 @@ import { useGetFlowQuery, useSaveFlowMutation, useGetNodesQuery } from '../../re
 import { transformApiFlowData, type ApiNode, type ApiEdge } from '../../utils/Flow/FlowTransformers';
 import { setApiNodes } from '../../utils/Flow/nodeTemplateService';
 import { validateTypeScriptCode } from '../../utils/Flow/codeValidator';
-import { generateTypeScriptCode } from '../../utils/Flow/CodeGenerator';
+import { defaultRuleFlow } from '../../utils/Flow/defaultFlows';
 import {
   useFlowAnimation,
   useFlowState,
@@ -24,7 +24,6 @@ import {
 import { extractData } from '../../utils/Common/storage';
 import { LocalStorage } from '../../utils/Common/enums';
 import { useUpdateMetadataMutation } from '../../redux/Api/Rules';
-import { RESET_FLOW_PAYLOAD } from '../../utils/Constants';
 
 interface RuleBuilderProps {
   viewOnly?: boolean;
@@ -165,35 +164,9 @@ const RuleBuilder: React.FC<RuleBuilderProps> = ({ viewOnly = false }) => {
     }
 
     try {
-      const transformedResetFlow = transformApiFlowData(
-        RESET_FLOW_PAYLOAD.nodes as ApiNode[],
-        RESET_FLOW_PAYLOAD.edges as ApiEdge[]
-      );
-
-      const tsCode = generateTypeScriptCode(
-        transformedResetFlow.nodes,
-        transformedResetFlow.edges,
-        transformedResetFlow.nestedFlows
-      );
-      
-      if (!tsCode) {
-        toast.error('Failed to generate TypeScript code');
-        return;
-      }
-
-      const validationResult = validateTypeScriptCode(tsCode);
-      const status = validationResult.isValid ? 'pass' : 'fail';
-      const tsFileBase64 = btoa(unescape(encodeURIComponent(tsCode)));
-
-      const payload = {
-        flow_json: RESET_FLOW_PAYLOAD,
-        ts_file_base64: tsFileBase64,
-        status,
-      };
-
       await saveFlow({
         ruleId,
-        flowData: payload,
+        flowData: defaultRuleFlow(txtp),
         category: 'rule_builder',
       }).unwrap().then((res) => {
         if (res) {

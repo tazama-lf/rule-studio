@@ -46,19 +46,6 @@ export const RESET_TEST_CASE_PAYLOAD = {
       }
     },
     {
-      "id": "node-5",
-      "type": "RuleRequestScenario",
-      "label": "Rule Request Scenario",
-      "params": {
-        "factoryName": "getMockRequestUnsuccessful",
-        "modifications": "quote.transaction.FIToFIPmtSts.TxInfAndSts.TxSts = 'RJCT';"
-      },
-      "position": {
-        "x": 249.64095928378782,
-        "y": 528.5967886893279
-      }
-    },
-    {
       "id": "node-7",
       "type": "DataCacheFactory",
       "label": "Data Cache",
@@ -112,7 +99,7 @@ export const RESET_TEST_CASE_PAYLOAD = {
       "type": "Describe",
       "label": "Describe",
       "params": {
-        "describeName": "Exit Conditions"
+        "describeName": "Rule config"
       },
       "position": {
         "x": 1109.5023044600644,
@@ -145,12 +132,10 @@ export const RESET_TEST_CASE_PAYLOAD = {
     },
     {
       "id": "node-24",
-      "type": "ErrorTestMissingBandsThrows",
-      "label": "Error Test Missing bands throws",
+      "type": "CustomTest",
+      "label": "Custom Test",
       "params": {
-        "dbData": "[1]",
-        "testName": "No RuleConfig - bands",
-        "expectStatement": "expect((error as Error).message).toBe('Invalid config provided - bands not provided');"
+        "testCode": "test('returns the band for a value of 0', async () => {\n  const config = getRuleConfig();\n  const res = await handleTransaction(req, determineOutcome, { ...ruleResult }, loggerService, config, databaseManager);\n  expect(res).toEqual(determineOutcome(0, config, { ...ruleResult }));\n});"
       },
       "position": {
         "x": 1944.3710766758882,
@@ -159,12 +144,10 @@ export const RESET_TEST_CASE_PAYLOAD = {
     },
     {
       "id": "node-27",
-      "type": "ErrorTestMissingExitConditions",
-      "label": "Error Test: Missing exit conditions",
+      "type": "CustomTest",
+      "label": "Custom Test",
       "params": {
-        "dbData": "[1, 2, 3]",
-        "testName": "No exit conditions",
-        "expectStatement": "expect((error as Error).message).toBe('Invalid config provided - exitConditions not provided');"
+        "testCode": "test('throws without bands', async () => {\n  const config = getRuleConfig();\n  config.config.bands = undefined;\n  await expect(handleTransaction(req, determineOutcome, { ...ruleResult }, loggerService, config, databaseManager)).rejects.toThrow('Invalid config provided - bands not provided');\n});"
       },
       "position": {
         "x": 2218.075465523179,
@@ -173,12 +156,10 @@ export const RESET_TEST_CASE_PAYLOAD = {
     },
     {
       "id": "node-30",
-      "type": "ErrorTestNoTolerance",
-      "label": "Error Test: No tolerance",
+      "type": "CustomTest",
+      "label": "Custom Test",
       "params": {
-        "dbData": "[1, 2, 3]",
-        "testName": "No tolerance",
-        "expectStatement": "expect((error as Error).message).toBe('Invalid config provided - tolerance parameter not provided or invalid type');"
+        "testCode": "test('throws without exit conditions', async () => {\n  const config = getRuleConfig();\n  config.config.exitConditions = undefined;\n  await expect(handleTransaction(req, determineOutcome, { ...ruleResult }, loggerService, config, databaseManager)).rejects.toThrow('Invalid config provided - exitConditions not provided');\n});"
       },
       "position": {
         "x": 2506.5588523829265,
@@ -186,26 +167,11 @@ export const RESET_TEST_CASE_PAYLOAD = {
       }
     },
     {
-      "id": "node-31",
-      "type": "ErrorTestToleranceNotNumber",
-      "label": "Error Test: Tolerance not number",
-      "params": {
-        "dbData": "[1, 2, 3]",
-        "testName": "No tolerance - not number",
-        "toleranceValue": "zero point two",
-        "expectStatement": "expect((error as Error).message).toBe('Invalid config provided - tolerance parameter not provided or invalid type');"
-      },
-      "position": {
-        "x": 2775.7552609407376,
-        "y": 1281.7784919137457
-      }
-    },
-    {
       "id": "node-32",
       "type": "Describe",
       "label": "Describe",
       "params": {
-        "describeName": "Rule 021 Test"
+        "describeName": "Rule"
       },
       "position": {
         "x": 247.86380177357933,
@@ -264,9 +230,9 @@ export const RESET_TEST_CASE_PAYLOAD = {
       }
     },
     {
-      "id": "xy-edge__node-4source-node-5target",
+      "id": "xy-edge__node-4source-node-35target",
       "source": "node-4",
-      "target": "node-5",
+      "target": "node-35",
       "sourceHandle": "source",
       "targetHandle": "target",
       "style": {
@@ -320,17 +286,6 @@ export const RESET_TEST_CASE_PAYLOAD = {
       }
     },
     {
-      "id": "xy-edge__node-30source-node-31target",
-      "source": "node-30",
-      "target": "node-31",
-      "sourceHandle": "source",
-      "targetHandle": "target",
-      "style": {
-        "stroke": "#555",
-        "strokeWidth": 2
-      }
-    },
-    {
       "id": "xy-edge__node-10source-node-32target",
       "source": "node-10",
       "target": "node-32",
@@ -369,17 +324,6 @@ export const RESET_TEST_CASE_PAYLOAD = {
       "id": "xy-edge__node-33source-node-11target",
       "source": "node-33",
       "target": "node-11",
-      "sourceHandle": "source",
-      "targetHandle": "target",
-      "style": {
-        "stroke": "#555",
-        "strokeWidth": 2
-      }
-    },
-    {
-      "id": "xy-edge__node-5source-node-35target",
-      "source": "node-5",
-      "target": "node-35",
       "sourceHandle": "source",
       "targetHandle": "target",
       "style": {
