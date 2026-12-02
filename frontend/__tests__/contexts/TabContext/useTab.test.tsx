@@ -27,6 +27,10 @@ jest.mock('../../../src/utils/Constants/data', () => ({
   ],
 }));
 
+jest.mock('../../../src/hooks/useFeatureFlags', () => ({
+  useFeatureFlags: () => ({ isRulePipelineEnabled: false }),
+}));
+
 describe('useTab', () => {
   const wrapper = ({ children }: { children: React.ReactNode }) => (
     <MemoryRouter>

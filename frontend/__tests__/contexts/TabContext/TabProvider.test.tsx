@@ -25,7 +25,13 @@ jest.mock('../../../src/utils/Constants/data', () => ({
     { value: 'tab2', label: 'Tab 2', enabled: false },
     { value: 'parser', label: 'Parser', enabled: false },
     { value: 'tab3', label: 'Tab 3', enabled: false },
+    { value: 'history', label: 'History', enabled: false },
   ],
+}));
+
+let mockPipelineEnabled = true;
+jest.mock('../../../src/hooks/useFeatureFlags', () => ({
+  useFeatureFlags: () => ({ isRulePipelineEnabled: mockPipelineEnabled }),
 }));
 
 const TestComponent = () => {
@@ -70,6 +76,21 @@ const renderWithRouter = (ui: React.ReactElement, initialUrl = '/') => {
 describe('TabProvider', () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    mockPipelineEnabled = true;
+  });
+
+  it('shows History only without the rule pipeline, which replaces the simulations it lists', () => {
+    renderWithRouter(<TabProvider><TestComponent /></TabProvider>);
+    expect(screen.queryByTestId('tab-history')).not.toBeInTheDocument();
+
+    mockPipelineEnabled = false;
+    renderWithRouter(<TabProvider><TestComponent /></TabProvider>);
+    expect(screen.getByTestId('tab-history')).toBeInTheDocument();
+  });
+
+  it('opens the first tab when the tab in the link is hidden', () => {
+    renderWithRouter(<TabProvider><TestComponent /></TabProvider>, '/?tab=history');
+    expect(screen.getByTestId('selected-tab')).toHaveTextContent('tab1');
   });
 
   describe('Basic Rendering', () => {
