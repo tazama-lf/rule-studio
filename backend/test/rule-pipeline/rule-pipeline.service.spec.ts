@@ -137,15 +137,25 @@ describe('RulePipelineService', () => {
     expect(builder.withResourcesQuota).toHaveBeenCalledWith({ memory: 2, cpu: 2 });
     const steps = mockExec.mock.calls.filter(([cmd]) => cmd[0] === 'sh' && !cmd[2].startsWith('mkdir'));
     expect(steps.length).toBeGreaterThan(0);
-    for (const [, opts] of steps) {
-      expect(opts).toEqual({ user: 'node', env: { HOME: '/home/node', NPM_TOKEN: 'npm-secret' } });
-    }
+    for (const [, opts] of steps) expect(opts).toMatchObject({ user: 'node', env: { HOME: '/home/node' } });
     const dockerfile = mockCopyContent.mock.calls[0][0][0];
     expect(dockerfile.target).toBe('/ctx/Dockerfile');
     expect(dockerfile.content).toContain('FROM localhost:5000/distroless/nodejs20-debian11:nonroot');
     expect(dockerfile.content).toContain(`tazama.rule.integrity="${integrity}"`);
     expect(mockPush).toHaveBeenCalledWith({ authconfig: {} });
     expect(mockStop).toHaveBeenCalled();
+  });
+
+  it('gives the npm token only to the installs that run before the rule code', async () => {
+    await new RulePipelineService(profile({ RULE_NPM_TOKEN: 'npm-secret' })).build(source);
+
+    const withToken = mockExec.mock.calls.map(([, opts]) => opts?.env?.NPM_TOKEN === 'npm-secret');
+    const steps = commands();
+    expect(steps.filter((_, i) => withToken[i])).toEqual([
+      expect.stringContaining('npm ci --ignore-scripts'),
+      expect.stringContaining('npm install --ignore-scripts'),
+    ]);
+    expect(withToken.lastIndexOf(true)).toBeLessThan(steps.findIndex((c) => c.includes('npx jest')));
   });
 
   it('stops after the package when no image is wanted, and hands the package over as soon as it exists', async () => {
@@ -189,7 +199,7 @@ describe('RulePipelineService', () => {
     expect(result.reportHtml).toBe('<html>report</html>');
     expect(result.package).toBeUndefined();
     expect(result.image).toBeUndefined();
-    expect(commands().some((c) => c.includes('npm pack'))).toBe(false);
+    expect(commands().some((c) => c.includes('--pack-destination /out'))).toBe(false);
     expect(mockStop).toHaveBeenCalled();
   });
 
@@ -237,7 +247,7 @@ describe('RulePipelineService', () => {
 
     const build = new RulePipelineService(profile({ RULE_NPM_SOURCE: 'offline', RULE_NPM_CACHE: cache })).build(source);
 
-    await expect(build).rejects.toThrow(/rule-executer build failed \(exit 1\):\nnpm error code ENOTCACHED\nnpm error request to x failed\nThe offline npm cache/);
+    await expect(build).rejects.toThrow(/rule-executer install failed \(exit 1\):\nnpm error code ENOTCACHED\nnpm error request to x failed\nThe offline npm cache/);
     await expect(build).rejects.not.toThrow('npm warn');
   });
 

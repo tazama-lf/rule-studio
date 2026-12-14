@@ -111,7 +111,13 @@ export class RulePipelineService {
       const container = builder;
       const step = async (name: string, command: string): Promise<string> => await this.run(container, tag, name, command, timeoutMs);
 
-      await timed('install', async () => await step('npm ci', 'cd /work && npm ci --ignore-scripts --no-audit --no-fund'));
+      // The tests run the rule's own code in this container, so only these steps before them get the npm token.
+      const install = async (name: string, command: string): Promise<string> =>
+        await this.run(container, tag, name, command, timeoutMs, npm.token);
+      await timed('install', async () => {
+        await install('npm ci', 'cd /work && npm ci --ignore-scripts --no-audit --no-fund');
+        if (image.build) await install('rule-executer install', INSTALL_EXECUTER);
+      });
       result.tests = await timed('test', async () => await this.runTests(container, tag, timeoutMs));
       result.reportHtml = await this.readFile(container, '/work/reports/unit-tests/latest/index.html');
       options.onTests?.(result.tests, result.reportHtml);
@@ -189,9 +195,15 @@ export class RulePipelineService {
     }
   }
 
-  private async exec(container: StartedTestContainer, command: string, timeoutMs: number, what: string): Promise<ExecResult> {
+  private async exec(
+    container: StartedTestContainer,
+    command: string,
+    timeoutMs: number,
+    what: string,
+    npmToken?: string,
+  ): Promise<ExecResult> {
     const env: Record<string, string> = { HOME: BUILDER_HOME };
-    if (this.profile.npm.token) env.NPM_TOKEN = this.profile.npm.token;
+    if (npmToken) env.NPM_TOKEN = npmToken;
     const abort = new AbortController();
     const timeout = sleep(timeoutMs, undefined, { signal: abort.signal }).then(() => {
       throw new Error(`${what} timed out after ${Math.round(timeoutMs / 1000)}s`);
@@ -203,9 +215,16 @@ export class RulePipelineService {
     }
   }
 
-  private async run(container: StartedTestContainer, tag: string, step: string, command: string, timeoutMs: number): Promise<string> {
+  private async run(
+    container: StartedTestContainer,
+    tag: string,
+    step: string,
+    command: string,
+    timeoutMs: number,
+    npmToken?: string,
+  ): Promise<string> {
     this.logger.log(`[${tag}] ${step}`);
-    const res = await this.exec(container, command, timeoutMs, `[${tag}] ${step}`);
+    const res = await this.exec(container, command, timeoutMs, `[${tag}] ${step}`, npmToken);
     if (res.exitCode !== 0) {
       throw new Error(`[${tag}] ${step} failed (exit ${res.exitCode}):\n${this.explainFailure(res.output)}`);
     }
@@ -318,11 +337,18 @@ export class RulePipelineService {
   }
 }
 
-const ASSEMBLE_EXECUTER = [
+const INSTALL_EXECUTER = [
+  'cd /work',
+  'npm pack --ignore-scripts --pack-destination /exec',
   'cd /exec',
-  'cp /out/*.tgz rule.tgz',
+  'mv *.tgz rule.tgz',
   'npm pkg set dependencies.rule=file:./rule.tgz',
   'npm install --ignore-scripts --no-audit --no-fund',
+].join(' && ');
+
+const ASSEMBLE_EXECUTER = [
+  'cd /exec',
+  'tar -xzf /out/*.tgz -C node_modules/rule --strip-components=1',
   'npm run build',
   'npm prune --omit=dev --ignore-scripts',
   'cp -r build node_modules package.json /ctx/',
