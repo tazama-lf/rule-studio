@@ -54,7 +54,7 @@ describe('createGitProvider', () => {
       ]);
 
       await expect(createGitProvider(gitea)!.ensureRepo('rule-903')).resolves.toEqual({ created: true, url: 'http://gitea/r' });
-      expect(calls()[1].body).toEqual({ name: 'rule-903', private: false, auto_init: true, default_branch: 'staging' });
+      expect(calls()[1].body).toEqual({ name: 'rule-903', private: true, auto_init: true, default_branch: 'staging' });
     });
 
     it('creates new files with POST and updates existing ones with PUT and their sha', async () => {

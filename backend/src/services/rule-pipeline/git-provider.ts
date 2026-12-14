@@ -55,7 +55,7 @@ class RestGitProvider implements GitProvider {
     }
     if (existing.status !== 404) await this.fail(existing, `lookup of ${owner}/${name}`);
 
-    const res = await this.request('POST', `/orgs/${owner}/repos`, { name, private: false, auto_init: true, default_branch: branch });
+    const res = await this.request('POST', `/orgs/${owner}/repos`, { name, private: true, auto_init: true, default_branch: branch });
     if (!res.ok) await this.fail(res, `creation of ${owner}/${name}`);
     const repo = (await res.json()) as RepoResponse;
     if (repo.default_branch !== branch) await this.createBranch(name, repo.default_branch);
