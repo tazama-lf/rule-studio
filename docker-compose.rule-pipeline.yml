@@ -2,10 +2,11 @@ services:
   rule-studio-backend:
     build:
       args:
-        RULE_TEMPLATE_REPO: ${RULE_TEMPLATE_REPO:-https://github.com/tazama-lf/rule-studio-example.git}
-        RULE_TEMPLATE_REF: ${RULE_TEMPLATE_REF:-dev}
-        RULE_EXECUTER_REPO: ${RULE_EXECUTER_REPO:-https://github.com/tazama-lf/rule-executer.git}
-        RULE_EXECUTER_REF: ${RULE_EXECUTER_REF:-fix/447-rule-studio-enrichment}
+        RULE_TEMPLATE_REPO:
+        RULE_TEMPLATE_REF:
+        RULE_EXECUTER_REPO:
+        RULE_EXECUTER_REF:
+        TAZAMA_SCHEMA_REF:
     environment:
       RULE_PIPELINE_ENABLED: 'true'
       TESTCONTAINERS_HOST_OVERRIDE: host.docker.internal

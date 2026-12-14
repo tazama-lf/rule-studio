@@ -28,9 +28,10 @@ RUN --mount=type=secret,id=GH_TOKEN,env=GH_TOKEN npm ci --ignore-scripts
 FROM ${BUILD_IMAGE} AS rule-sources
 LABEL stage=rule-sources
 ARG RULE_TEMPLATE_REPO=https://github.com/tazama-lf/rule-studio-example.git
-ARG RULE_TEMPLATE_REF=dev
+ARG RULE_TEMPLATE_REF=4178f90a0072a8085c1f1edf4ff20576fa012654
 ARG RULE_EXECUTER_REPO=https://github.com/tazama-lf/rule-executer.git
-ARG RULE_EXECUTER_REF=fix/447-rule-studio-enrichment
+ARG RULE_EXECUTER_REF=8f90e4de8db5845fbc194b5bf15fbf9c4ed50cb8
+ARG TAZAMA_SCHEMA_REF=f8f4c98e9794653036471e0acca9d4ed786da1af
 RUN set -e; \
     fetch() { \
       git init -q "$3" && git -C "$3" fetch -q --depth 1 "$1" "$2" && git -C "$3" checkout -q FETCH_HEAD \
@@ -42,6 +43,7 @@ RUN set -e; \
     executer=$(fetch "${RULE_EXECUTER_REPO}" "${RULE_EXECUTER_REF}" /rule-pipeline/executer); \
     printf '{"template":%s,"executer":%s}\n' "$template" "$executer" > /rule-pipeline/sources.json; \
     cat /rule-pipeline/sources.json
+ADD --chmod=644 https://raw.githubusercontent.com/tazama-lf/Full-Stack-Docker-Tazama/${TAZAMA_SCHEMA_REF}/core/postgres/migration/base/00-CREATE.sql /rule-pipeline/core-schema.sql
 
 FROM ${RUN_IMAGE} AS run-env
 USER nonroot

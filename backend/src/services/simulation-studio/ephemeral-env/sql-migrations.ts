@@ -1,5 +1,5 @@
-import { readdirSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
 
 const GITHUB_REPO = 'tazama-lf/Full-Stack-Docker-Tazama';
 const REPO_BRANCH = process.env.TAZAMA_REPO_BRANCH ?? 'dev';
@@ -72,5 +72,7 @@ export async function loadSqlMigrations(log: (message: string) => void): Promise
 export async function loadCoreSchema(): Promise<string> {
   const localDir = process.env.TAZAMA_SQL_DIR;
   if (localDir) return readFileSync(join(localDir, 'base', '00-CREATE.sql'), 'utf8');
+  const bundled = resolve('rule-pipeline/core-schema.sql');
+  if (existsSync(bundled)) return readFileSync(bundled, 'utf8');
   return await fetchText(`https://raw.githubusercontent.com/${GITHUB_REPO}/${REPO_BRANCH}/core/postgres/migration/base/00-CREATE.sql`);
 }
