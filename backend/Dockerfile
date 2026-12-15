@@ -30,7 +30,7 @@ LABEL stage=rule-sources
 ARG RULE_TEMPLATE_REPO=https://github.com/tazama-lf/rule-studio-example.git
 ARG RULE_TEMPLATE_REF=4178f90a0072a8085c1f1edf4ff20576fa012654
 ARG RULE_EXECUTER_REPO=https://github.com/tazama-lf/rule-executer.git
-ARG RULE_EXECUTER_REF=8f90e4de8db5845fbc194b5bf15fbf9c4ed50cb8
+ARG RULE_EXECUTER_REF=795fb335d34736784045ed6a48d501971e675627
 ARG TAZAMA_SCHEMA_REF=f8f4c98e9794653036471e0acca9d4ed786da1af
 RUN set -e; \
     fetch() { \
