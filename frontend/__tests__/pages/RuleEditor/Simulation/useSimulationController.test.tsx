@@ -155,6 +155,35 @@ describe('useSimulationController', () => {
             expect(result.current.values.result).toBeNull();
         });
 
+        it('resolves the rule id from the stored rule before the props', () => {
+            mockExtractData.mockImplementation((key: string) => (key === 'trs_rule' ? { ...mockData, id: 24 } : null));
+            expect(renderHook(() => useSimulationController({ data: { id: 50 } })).result.current.values.ruleId).toBe(24);
+
+            mockExtractData.mockImplementation(() => null);
+            expect(renderHook(() => useSimulationController({ data: { id: 50 } })).result.current.values.ruleId).toBe(50);
+            expect(renderHook(() => useSimulationController({})).result.current.values.ruleId).toBeUndefined();
+        });
+
+        it('makes the rule ready for approval once a passing pipeline run is saved on it', async () => {
+            const { result } = renderHook(() => useSimulationController({ data: mockData }));
+            expect(result.current.values.sentForApproval).toBe(false);
+
+            await act(async () => { result.current.functions.handleRunPassed(); });
+
+            expect(mockUpdateMetadata).toHaveBeenCalledWith({ id: 'rule-123', body: { metadata: { sync: false, test: true, deploy: true, simulation: true } } });
+            await waitFor(() => expect(result.current.values.sentForApproval).toBe(true));
+        });
+
+        it('stays not ready for approval and says so when the passing run cannot be saved', async () => {
+            mockUpdateMetadata.mockReturnValue({ unwrap: jest.fn().mockRejectedValue(new Error('admin-service down')) });
+            const { result } = renderHook(() => useSimulationController({ data: mockData }));
+
+            await act(async () => { result.current.functions.handleRunPassed(); });
+
+            expect(toast.error).toHaveBeenCalledWith('The passing run could not be saved on the rule; run it again');
+            expect(result.current.values.sentForApproval).toBe(false);
+        });
+
         it('should extract data from props when provided', () => {
             const propsData = { id: 'prop-rule-456' };
             const { result } = renderHook(() => useSimulationController({ data: propsData }));

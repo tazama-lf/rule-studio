@@ -14,13 +14,11 @@ import { useGetNodesQuery, useSaveFlowMutation, useGetGlobalVariablesQuery, useG
 import { setApiNodes } from '../../utils/Flow/nodeTemplateService';
 import { transformApiFlowData, type ApiNode as ApiFlowNode, type ApiEdge } from '../../utils/Flow/FlowTransformers';
 import { validateTypeScriptCode } from '../../utils/Flow/codeValidator';
-import { generateTestCaseCode } from '../../utils/Flow/CodeGenerator';
+import { defaultTestFlow, withRuleGlobals, type RuleGlobals } from '../../utils/Flow/defaultFlows';
 import { useFlowState } from '../../hooks/RuleBuilder';
 import { extractData } from '../../utils/Common/storage';
 import { LocalStorage } from '../../utils/Common/enums';
 import { useUpdateMetadataMutation } from '../../redux/Api/Rules';
-import { transformRuleRequestToCode } from '../../utils/Flow/transformRuleRequest';
-import { RESET_TEST_CASE_PAYLOAD } from '../../utils/Constants';
 
 interface TestCaseGenerateProps {
   viewOnly?: boolean;
@@ -30,7 +28,7 @@ const TestCaseGenerate: React.FC<TestCaseGenerateProps> = ({ viewOnly = false })
   const { ruleId } = useParams<{ ruleId: string }>();
 
   const { data: nodesData, isLoading: isLoadingNodes, error: nodesError } = useGetNodesQuery('test_case_generation');
-  const { data: globalVariablesData } = useGetGlobalVariablesQuery(ruleId || '', {
+  const { data: globalVariablesData, refetch: refetchGlobalVariables } = useGetGlobalVariablesQuery(ruleId || '', {
     skip: !ruleId,
   });
   const { data: flowData } = useGetFlowQuery(
@@ -62,50 +60,7 @@ const TestCaseGenerate: React.FC<TestCaseGenerateProps> = ({ viewOnly = false })
     );
 
     if (globalVariablesData && transformedData?.nodes) {
-      const globalVars = globalVariablesData as { RuleConfig?: unknown; RuleRequest?: unknown };
-
-      transformedData.nodes = transformedData.nodes.map((node) => {
-        if (node.data.nodeType === 'RuleConfigFactory') {
-          try {
-            if (globalVars.RuleConfig) {
-              return {
-                ...node,
-                data: {
-                  ...node.data,
-                  params: {
-                    ...(node.data.params as Record<string, string> || {}),
-                    ruleConfigData: JSON.stringify(globalVars.RuleConfig),
-                  },
-                },
-              };
-            }
-          } catch (error) {
-            console.error('Error updating RuleConfigFactory with global variables:', error);
-          }
-        }
-
-        if (node.data.nodeType === 'RuleRequestFactory') {
-          try {
-            if (globalVars.RuleRequest) {
-              const transformedCode = transformRuleRequestToCode(globalVars.RuleRequest);
-              return {
-                ...node,
-                data: {
-                  ...node.data,
-                  params: {
-                    ...(node.data.params as Record<string, string> || {}),
-                    ruleRequestData: transformedCode,
-                  },
-                },
-              };
-            }
-          } catch (error) {
-            console.error('Error updating RuleRequestFactory with global variables:', error);
-          }
-        }
-
-        return node;
-      });
+      transformedData.nodes = withRuleGlobals(transformedData.nodes, globalVariablesData as RuleGlobals);
     }
 
     return transformedData;
@@ -216,36 +171,16 @@ const TestCaseGenerate: React.FC<TestCaseGenerateProps> = ({ viewOnly = false })
       toast.error('Rule ID not found');
       return;
     }
+    if (!globalVariablesData) {
+      void refetchGlobalVariables();
+      toast.error("The rule's config has not loaded yet; try Reset again");
+      return;
+    }
 
     try {
-      const transformedResetFlow = transformApiFlowData(
-        RESET_TEST_CASE_PAYLOAD.nodes as ApiFlowNode[],
-        RESET_TEST_CASE_PAYLOAD.edges as ApiEdge[]
-      );
-
-      const tsCode = generateTestCaseCode(
-        transformedResetFlow.nodes,
-        transformedResetFlow.edges
-      );
-      
-      if (!tsCode) {
-        toast.error('Failed to generate TypeScript code');
-        return;
-      }
-
-      const validationResult = validateTypeScriptCode(tsCode);
-      const status = validationResult.isValid ? 'pass' : 'fail';
-      const tsFileBase64 = btoa(unescape(encodeURIComponent(tsCode)));
-
-      const payload = {
-        flow_json: RESET_TEST_CASE_PAYLOAD,
-        ts_file_base64: tsFileBase64,
-        status,
-      };
-
       await saveFlow({
         ruleId,
-        flowData: payload,
+        flowData: defaultTestFlow(globalVariablesData as RuleGlobals),
         category: 'test_case_generation',
       }).unwrap().then((res) => {
         if (res) {
@@ -276,7 +211,7 @@ const TestCaseGenerate: React.FC<TestCaseGenerateProps> = ({ viewOnly = false })
       const errorMessage = error instanceof Error ? error.message : 'Failed to reset test case flow';
       toast.error(errorMessage);
     }
-  }, [ruleId, saveFlow, update]);
+  }, [ruleId, saveFlow, update, globalVariablesData, refetchGlobalVariables]);
 
   const handleNodeSelect = useCallback((node: Node | null) => {
     if (node?.data.nodeType === 'Start' || node?.data.nodeType === 'End') {

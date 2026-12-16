@@ -88,12 +88,8 @@ const useSimulationController = (props: ISimulation) => {
     const [getEndReport, { isLoading: endReportLoading }] = useLazyGetEndReportQuery()
     const [addLogs] = useAddSimulationlogsMutation()
 
-    const updateMetadata = useCallback((metadata: Record<string, boolean>) => {
-        const body = {
-            id: data?.id,
-            body: { metadata }
-        }
-        update(body).unwrap()
+    const updateMetadata = useCallback(async (metadata: Record<string, boolean>) => {
+        await update({ id: data?.id, body: { metadata } }).unwrap()
     }, [data?.id, update])
 
     const handleApproval = (type: 'review' | 'approve' | 'reject' | 'deploy') => {
@@ -419,6 +415,12 @@ const useSimulationController = (props: ISimulation) => {
         open('Test Report', <ViewReport data={data} />, null, { maxWidth: 'xl' })
     }
 
+    const handleRunPassed = useCallback(() => {
+        updateMetadata({ sync: false, test: true, deploy: true, simulation: true })
+            .then(toggleSimulationExecuted)
+            .catch(() => toast.error('The passing run could not be saved on the rule; run it again'))
+    }, [toggleSimulationExecuted, updateMetadata])
+
     const handleNetworkMap = () => {
         open('View Network Map', <ViewNetworkMap />, null, { maxWidth: 'md' })
     }
@@ -426,6 +428,7 @@ const useSimulationController = (props: ISimulation) => {
 
     return {
         values: {
+            ruleId: Number(data?.id) || undefined,
             claim: user?.claims,
             status: data?.status,
             uploading: repoLoading || uploading,
@@ -454,6 +457,7 @@ const useSimulationController = (props: ISimulation) => {
             handleDeploy,
             handleReport,
             handleSimulation,
+            handleRunPassed,
             onSubmit: handleSubmit(handleSimulation),
             handleSelect
         }

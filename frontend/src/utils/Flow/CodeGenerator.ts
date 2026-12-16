@@ -1305,6 +1305,11 @@ ${codeBody}
   return processCodeTemplate(codeTemplate as string, params, '', 'rule-builder');
 };
 
+const TRANSACTION_REFERENCE = /(["'])(?:\\.|(?!\1)[^\\\n])*\1|(?<![\w$.])req\.transaction\b/g;
+
+export const aliasTransaction = (code: string): string =>
+  code.replace(TRANSACTION_REFERENCE, (match) => (match.startsWith('req') ? 'transaction' : match));
+
 export const generateTypeScriptCode = (
   nodes: Node[],
   edges: Edge[],
@@ -1319,7 +1324,7 @@ export const generateTypeScriptCode = (
   }
   
   const nestedData = nestedCanvasData[handleTransactionNode.id];
-  const nestedCode = generateNestedFlowCode(nestedData.nodes, nestedData.edges, '  ', nodes, 'rule-builder');
+  const nestedCode = aliasTransaction(generateNestedFlowCode(nestedData.nodes, nestedData.edges, '  ', nodes, 'rule-builder'));
   
   const isNodeConnected = (nodeId: string): boolean => {
     return edges.some((edge) => edge.source === nodeId || edge.target === nodeId);
