@@ -241,9 +241,7 @@ export class RuleTestEnvs implements OnModuleInit, OnModuleDestroy {
 
   async run<T>(target: RuleTarget, image: string, work: (env: TazamaEndpoints) => Promise<T>): Promise<T> {
     if (this.running.size >= this.profile.limit) {
-      throw new Error(
-        `${this.running.size} test environments are running (${[...this.running.values()].join(', ')}); try again in a minute`,
-      );
+      throw new Error(`${this.running.size} test environments are running; try again in a minute`);
     }
     const id = randomUUID().slice(0, 8);
     this.running.set(id, ruleRef(target));

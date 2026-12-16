@@ -111,6 +111,19 @@ describe('RuleRuns', () => {
         expect(onRunPassed).not.toHaveBeenCalled();
     });
 
+    it('does not mark the rule simulated when its run finishes after the Simulation tab was left', async () => {
+        const onRunPassed = jest.fn();
+        let finish: (runs: unknown) => void = () => undefined;
+        mockRun.mockReturnValue({ unwrap: () => new Promise((resolve) => { finish = resolve; }) });
+        const { unmount } = render(<RuleRuns ruleId={24} build={build()} canRun onRunPassed={onRunPassed} />);
+
+        await userEvent.click(screen.getByRole('button', { name: /^Run$/ }));
+        unmount();
+        await act(async () => { finish({ rule: ruleRun, e2e: e2eRun }); });
+
+        expect(onRunPassed).not.toHaveBeenCalled();
+    });
+
     it('reports the first failure and does not mark the rule simulated', async () => {
         const onRunPassed = jest.fn();
         mockRun.mockReturnValue(resolved({ rule: { ...ruleRun, ok: false, error: 'Not run: end to end failed' }, e2e: { ...e2eRun, ok: false, error: 'No evaluation for m2 within 60 s' } }));

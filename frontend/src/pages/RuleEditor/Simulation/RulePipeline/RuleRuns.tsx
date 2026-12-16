@@ -100,6 +100,7 @@ const RuleRuns = ({ ruleId, build, canRun, onRunPassed }: IRuleRuns) => {
     const shown = useRef({ ruleId, buildId: build?.buildId })
     useEffect(() => {
         shown.current = { ruleId, buildId: build?.buildId }
+        return () => { shown.current = { ruleId: undefined, buildId: undefined } }
     })
 
     if (!ruleId || !data) return null

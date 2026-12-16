@@ -234,16 +234,30 @@ describe('RulePipelineBuildsService', () => {
   it('reports a run whose test Tazama or end-to-end part fails in both results', async () => {
     const s = service();
     job({ state: 'completed', returnvalue: result() });
-    testEnvs.run.mockRejectedValueOnce(new Error('2 test environments are running (901@4.0.0, 021@4.0.0); try again in a minute'));
+    testEnvs.run.mockRejectedValueOnce(new Error('2 test environments are running; try again in a minute'));
 
     const runs = await s.run(50, user);
-    expect(runs.e2e).toMatchObject({ kind: 'e2e', ok: false, error: '2 test environments are running (901@4.0.0, 021@4.0.0); try again in a minute' });
+    expect(runs.e2e).toMatchObject({ kind: 'e2e', ok: false, error: '2 test environments are running; try again in a minute' });
     expect(runs.rule).toMatchObject({ kind: 'rule', ok: false, error: expect.stringContaining('Not run, because the end-to-end run failed: 2 test environments') });
     expect(mockRun).not.toHaveBeenCalled();
 
     mockRun.mockRejectedValueOnce(new Error('No evaluation for m1 within 60 s'));
     await expect(s.run(50, user)).resolves.toMatchObject({ e2e: { ok: false, error: 'No evaluation for m1 within 60 s' }, rule: { ok: false } });
     await expect(s.latestRuns(50, user)).resolves.toMatchObject({ e2e: { error: 'No evaluation for m1 within 60 s' } });
+  });
+
+  it('fails a run if the rule code or its tests are saved while it runs', async () => {
+    const s = service();
+    const ok = { ok: true, msgId: 'm1', ranAt: 't', tookMs: 20, result: { subRuleRef: '.01' } };
+    job({ state: 'completed', returnvalue: result() });
+    mockRun.mockImplementationOnce(async () => {
+      getRuleFlow.mockResolvedValue({ result: { ts_file_base64_rule_builder: b64('export const rule = 2;'), ts_file_base64_test_case: b64('test("x", () => {});') } });
+      return { e2e: { kind: 'e2e', ...ok }, rule: { kind: 'rule', ...ok } };
+    });
+
+    const error = 'The rule code or its tests changed during the run; run Build & Test again.';
+    await expect(s.run(50, user)).resolves.toMatchObject({ e2e: { ok: false, error }, rule: { ok: false, error } });
+    await expect(s.latestRuns(50, user)).resolves.toMatchObject({ e2e: { ok: false, error } });
   });
 
   it('runs nothing without a passed, pushed build of the current version or a rule config', async () => {

@@ -233,7 +233,7 @@ describe('RuleTestEnvs', () => {
     const first = testEnvs.run(other, image, async () => await work.wait);
     await settle();
 
-    await expect(testEnvs.run(target, image, async () => 'second')).rejects.toThrow('1 test environments are running (901@4.0.0); try again in a minute');
+    await expect(testEnvs.run(target, image, async () => 'second')).rejects.toThrow('1 test environments are running; try again in a minute');
     mockDockerode.getNetwork.mockImplementationOnce(() => ({ remove: async () => await networkRemoved.wait }));
     work.open();
     await first;

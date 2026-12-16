@@ -765,6 +765,7 @@ describe('TestCaseGenerateWithValidation (test-case-generate page)', () => {
                 data: null,
                 isLoading: false,
                 error: null,
+                refetch: mockRefetchGlobalVariables,
             });
 
             expect(() => render(<TestCaseGenerateWithValidation />)).not.toThrow();

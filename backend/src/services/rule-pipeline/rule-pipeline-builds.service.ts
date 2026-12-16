@@ -157,8 +157,12 @@ export class RulePipelineBuildsService {
     const started = Date.now();
     let runs: RuleRuns;
     try {
-      const build = await this.passedBuild(ruleDbId, target, user);
+      const { build, source } = await this.passedBuild(ruleDbId, target, user);
       runs = await this.testEnvs.run(target, pinnedImage(build.image), async (env) => await new RuleRunner(env).run(target));
+      if (await this.codeChanged(source, ruleDbId, user)) {
+        const error = 'The rule code or its tests changed during the run; run Build & Test again.';
+        runs = { e2e: failedRun('e2e', started, error), rule: failedRun('rule', started, error) };
+      }
     } catch (err) {
       const error = (err as Error).message;
       runs = {
@@ -174,7 +178,7 @@ export class RulePipelineBuildsService {
     ruleDbId: number,
     target: RuleTarget,
     user: AuthenticatedUser,
-  ): Promise<RuleBuildView & { image: { ref: string; digest: string } }> {
+  ): Promise<{ build: RuleBuildView & { image: { ref: string; digest: string } }; source: RuleBuildJobData['source'] }> {
     const job = await this.latestJobOf(ruleDbId, target.tenantId);
     const build = job && (await this.view(job));
     if (!job || build?.status !== 'passed' || !build.image?.digest) {
@@ -185,11 +189,15 @@ export class RulePipelineBuildsService {
         `The last build is of ${build.ruleId}@${build.version}; run Build & Test for ${target.ruleId}@${target.version} first.`,
       );
     }
-    const saved = await this.savedCode(ruleDbId, user);
-    if (job.data.source.ruleCode !== saved.ruleCode || job.data.source.testCode !== saved.testCode) {
+    if (await this.codeChanged(job.data.source, ruleDbId, user)) {
       throw new BadRequestException('The rule code or its tests changed since the last build; run Build & Test first.');
     }
-    return build as RuleBuildView & { image: { ref: string; digest: string } };
+    return { build: build as RuleBuildView & { image: { ref: string; digest: string } }, source: job.data.source };
+  }
+
+  private async codeChanged(source: RuleBuildJobData['source'], ruleDbId: number, user: AuthenticatedUser): Promise<boolean> {
+    const saved = await this.savedCode(ruleDbId, user);
+    return source.ruleCode !== saved.ruleCode || source.testCode !== saved.testCode;
   }
 
   private async savedCode(ruleDbId: number, user: AuthenticatedUser): Promise<{ ruleCode: string; testCode: string }> {
