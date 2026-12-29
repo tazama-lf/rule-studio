@@ -450,12 +450,27 @@ describe('useRuleConfigController', () => {
       );
     });
 
-    it('waits for a refetch before allowing confirmation', () => {
+    it('prevents confirmation until the selected preview arrives even if query flags are idle', async () => {
+      let resolvePreview!: (response: unknown) => void;
+      mockSubmit.mockReturnValueOnce(new Promise(resolve => { resolvePreview = resolve; }));
+      const { result } = renderConfig();
+      expect(result.current.values.configLoader).toBe(true);
+      act(() => result.current.functions.handleConfirm());
+      expect(mockHandleRuleValue).not.toHaveBeenCalled();
+      expect(mockClose).not.toHaveBeenCalled();
+
+      await act(async () => resolvePreview({ data: { desc: 'Ready' } }));
+      expect(result.current.values.configLoader).toBe(false);
+      act(() => result.current.functions.handleConfirm());
+      expect(mockHandleRuleValue).toHaveBeenCalledWith({ label: 'rule1', value: 'rule1' }, 'Ready');
+    });
+
+    it('waits for a refetch before allowing confirmation', async () => {
       (useLazyGetRuleConfigQuery as jest.Mock).mockReturnValue([
         mockSubmit, { isLoading: false, isFetching: true },
       ]);
-      mockSubmit.mockReturnValueOnce(new Promise(() => {}));
       const { result } = renderConfig();
+      await waitFor(() => expect(result.current.values.json).toEqual({ config: 'test config data' }));
       expect(result.current.values.configLoader).toBe(true);
       act(() => result.current.functions.handleConfirm());
       expect(mockHandleRuleValue).not.toHaveBeenCalled();
@@ -503,7 +518,7 @@ describe('useRuleConfigController', () => {
       expect(typeof result.current.functions.handleConfirm).toBe('function');
     });
 
-    it('should call handleRuleValue with the selected ruleId and close the modal on confirm', () => {
+    it('should call handleRuleValue with the selected ruleId and close the modal on confirm', async () => {
       const { result } = renderHook(() =>
         useRuleConfigController({
           handleRuleValue: mockHandleRuleValue,
@@ -518,6 +533,7 @@ describe('useRuleConfigController', () => {
         result.current.functions.handleRuleId(newValue);
       });
 
+      await waitFor(() => expect(result.current.values.configLoader).toBe(false));
       act(() => {
         result.current.functions.handleConfirm();
       });
@@ -850,7 +866,7 @@ describe('useRuleConfigController', () => {
       });
     });
 
-    it('handleConfirm commits a rule_config_id whose value.split("@").length === 2', () => {
+    it('handleConfirm commits a rule_config_id whose value.split("@").length === 2', async () => {
       const { result } = renderHook(() =>
         useRuleConfigController({
           handleRuleValue: mockHandleRuleValue,
@@ -864,6 +880,7 @@ describe('useRuleConfigController', () => {
       act(() => {
         result.current.functions.handleRuleId(picked);
       });
+      await waitFor(() => expect(result.current.values.configLoader).toBe(false));
       act(() => {
         result.current.functions.handleConfirm();
       });
