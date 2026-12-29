@@ -4,7 +4,7 @@ import { useGetRuleConfigsIdsQuery, useLazyGetRuleConfigQuery } from "../../../.
 import { useModal } from "../../../../contexts/ModalContext";
 
 export interface RuleConfigProps {
-  handleRuleValue: (val: DropdownOption) => void,
+  handleRuleValue: (val: DropdownOption, description?: string) => void,
   ruleConfigId: string | undefined,
   mode: string | null
 }
@@ -15,14 +15,20 @@ interface IRuleId {
   tenantid: string,
 }
 
+interface RuleConfigPreview {
+  id: DropdownOption['value']
+  data: { desc?: unknown, configuration?: { desc?: unknown } } | null
+}
+
 const useRuleConfigController = ({ handleRuleValue, ruleConfigId, mode }: RuleConfigProps) => {
 
   const { data, isLoading } = useGetRuleConfigsIdsQuery({})
-  const [submit, { isLoading: configLoader }] = useLazyGetRuleConfigQuery()
+  const [submit, { isLoading: loadingConfig, isFetching }] = useLazyGetRuleConfigQuery()
+  const configLoader = isFetching || loadingConfig
   const { close } = useModal()
 
   const [selection, setSelection] = useState<DropdownOption | null>(null);
-  const [json, setJson] = useState(null)
+  const [preview, setPreview] = useState<RuleConfigPreview | null>(null)
 
   // Derive the current selection: user's in-modal pick wins; otherwise resolve
   // the incoming ruleConfigId against loaded data so the DropDown renders the
@@ -38,23 +44,32 @@ const useRuleConfigController = ({ handleRuleValue, ruleConfigId, mode }: RuleCo
     return { label: ruleConfigId, value: ruleConfigId }
   }, [selection, ruleConfigId, data])
 
+  const id = ruleId?.value
+  const json = preview && preview.id === id ? preview.data : null
+
   useEffect(() => {
-    if (ruleId) {
-      submit({ id: ruleId.value }).then((res) => {
-        if (res?.data) {
-          setJson(res?.data)
-        }
-      })
-    }
-  }, [ruleId, submit])
+    if (id == null) return
+    let active = true
+    submit({ id }).then((res) => {
+      // A failed RTK Query refetch can still include cached data.
+      if (active) setPreview({ id, data: res?.isError ? null : res?.data ?? null })
+    })
+    return () => { active = false }
+  }, [id, submit])
 
   const handleRuleId = (value: DropdownOption) => {
     setSelection(value)
   }
 
   const handleConfirm = () => {
+    if (configLoader) return
     if (ruleId) {
-      handleRuleValue(ruleId)
+      const desc = json?.configuration?.desc ?? json?.desc
+      if (typeof desc === 'string' && desc.trim()) {
+        handleRuleValue(ruleId, desc.trim())
+      } else {
+        handleRuleValue(ruleId)
+      }
     }
     close()
   }
