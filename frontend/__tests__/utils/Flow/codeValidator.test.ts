@@ -263,6 +263,69 @@ describe('validateTypeScriptCode (utils/Flow/codeValidator)', () => {
 // ─── validateTestCode ──────────────────────────────────────────────────────────
 
 describe('validateTestCode (utils/Flow/codeValidator)', () => {
+  describe('generated case diagnostics', () => {
+    const messages = (code: string) => validateTestCode(code).warnings.map(w => w.message);
+
+    it.each([
+      "// test('example', () => expect(1).toBe(1))",
+      "const example = 'it( expect(';",
+      "describe('empty suite', () => {});",
+      "const submit = () => {}; submit();",
+    ])('finds no test in %s', (code) => {
+      expect(messages(code)).toContainEqual(expect.stringContaining('No test function'));
+    });
+
+    it.each([
+      "/* expect(true).toBe(true); */",
+      "const example = 'expect(value)';",
+      "expect(1);",
+    ])('does not count %s as a matcher', (body) => {
+      expect(messages("test('example', () => { " + body + " });"))
+        .toContainEqual(expect.stringContaining('No expect()'));
+    });
+
+    it('reports the specific case without an assertion even when another case has one', () => {
+      const code = [
+        "describe('rules', () => {",
+        "  test('positive', () => expect(true).toBe(true));",
+        "  it('control', () => {});",
+        "});",
+      ].join('\n');
+      expect(validateTestCode(code).warnings).toContainEqual(expect.objectContaining({
+        line: 3, column: 3, message: expect.stringContaining('No expect()'),
+      }));
+    });
+
+    it('accepts whitespace, comments and negated matchers between tokens', () => {
+      const code = "it /* case */ ('async label', () => expect (1).not.toBe(0));";
+      expect(validateTestCode(code).warnings).toEqual([]);
+    });
+
+    it('checks await inside the corresponding test callback', () => {
+      const code = [
+        "test('first', async () => { await Promise.resolve(1); expect(true).toBe(true); });",
+        "test('second', async () => { /* await */ expect(2).toBe(2); });",
+      ].join('\n');
+      expect(validateTestCode(code).warnings).toContainEqual(expect.objectContaining({
+        line: 2, message: expect.stringContaining('no await'),
+      }));
+    });
+
+    it('counts assertions in array callbacks without counting their await in the outer test', () => {
+      const code = "it('batch', async () => { [1].forEach(async n => { await Promise.resolve(n); expect(n).toBe(1); }); });";
+      expect(messages(code)).toEqual([expect.stringContaining('no await')]);
+    });
+
+    it.each(['test.only', 'it.each([[1]])'])('checks the inline callback of %s', (register) => {
+      expect(messages(register + "('example', () => {});"))
+        .toEqual([expect.stringContaining('No expect()')]);
+    });
+
+    it('keeps the structural checks out of ordinary rule validation', () => {
+      expect(validateTypeScriptCode("test('control', () => {});").warnings).toEqual([]);
+    });
+  });
+
   describe('adds no warnings when code is a valid test', () => {
     it('should return isValid true for code with test() and expect()', () => {
       const code = "test('x', () => { expect(1).toBe(1); });";
