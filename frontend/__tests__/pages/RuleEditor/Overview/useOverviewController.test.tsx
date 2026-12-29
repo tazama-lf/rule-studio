@@ -384,6 +384,14 @@ describe('useOverviewController', () => {
             expect(result.current.field.value).toBe('x'.repeat(255));
         });
 
+        it('keeps whole characters at the description length limit', () => {
+            const { result, select } = renderDescription();
+            select('001@1.0.0', 'x'.repeat(254) + '😀');
+            expect(result.current.field.value).toBe('x'.repeat(254));
+            select('002@1.0.0', 'x'.repeat(253) + '😀');
+            expect(result.current.field.value).toBe('x'.repeat(253) + '😀');
+        });
+
         it('preserves a manual override when changing configurations', async () => {
             const { result, select } = renderDescription();
             select('001@1.0.0', 'First');
