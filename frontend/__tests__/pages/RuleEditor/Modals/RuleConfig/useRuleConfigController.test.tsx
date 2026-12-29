@@ -2,6 +2,7 @@ import { renderHook, waitFor } from '@testing-library/react';
 import { act } from 'react';
 import useRuleConfigController from '../../../../../src/pages/RuleEditor/Modals/RuleConfig/useRuleConfigController';
 import type { DropdownOption } from '../../../../../src/components/DropDown';
+import { useLazyGetRuleConfigQuery } from '../../../../../src/redux/Api/Rules';
 
 const mockHandleRuleValue = jest.fn();
 const mockSubmit = jest.fn();
@@ -428,6 +429,67 @@ describe('useRuleConfigController', () => {
   });
 
   describe('handleConfirm Function', () => {
+    const renderConfig = () => renderHook(() => useRuleConfigController({
+      handleRuleValue: mockHandleRuleValue,
+      ruleConfigId: 'rule1',
+      mode: 'create',
+    }));
+
+    it.each([
+      { desc: '  Example description  ' },
+      { configuration: { desc: 'Example description' } },
+    ])('passes the description only on confirmation of %j', async (data) => {
+      mockSubmit.mockResolvedValueOnce({ data });
+      const { result } = renderConfig();
+      await waitFor(() => expect(result.current.values.json).toEqual(data));
+      expect(mockHandleRuleValue).not.toHaveBeenCalled();
+
+      act(() => result.current.functions.handleConfirm());
+      expect(mockHandleRuleValue).toHaveBeenCalledWith(
+        { label: 'rule1', value: 'rule1' }, 'Example description'
+      );
+    });
+
+    it('waits for a refetch before allowing confirmation', () => {
+      (useLazyGetRuleConfigQuery as jest.Mock).mockReturnValue([
+        mockSubmit, { isLoading: false, isFetching: true },
+      ]);
+      mockSubmit.mockReturnValueOnce(new Promise(() => {}));
+      const { result } = renderConfig();
+      expect(result.current.values.configLoader).toBe(true);
+      act(() => result.current.functions.handleConfirm());
+      expect(mockHandleRuleValue).not.toHaveBeenCalled();
+      expect(mockClose).not.toHaveBeenCalled();
+    });
+
+    it('ignores a late response from a previous selection', async () => {
+      let resolveFirst!: (response: unknown) => void;
+      mockSubmit.mockReturnValueOnce(new Promise(resolve => { resolveFirst = resolve; }));
+      mockSubmit.mockResolvedValueOnce({ data: { desc: 'Second' } });
+      const { result } = renderConfig();
+      const second = { label: 'rule2', value: 'rule2' };
+      act(() => result.current.functions.handleRuleId(second));
+      await waitFor(() => expect(result.current.values.json).toEqual({ desc: 'Second' }));
+      await act(async () => resolveFirst({ data: { desc: 'First' } }));
+
+      expect(result.current.values.json).toEqual({ desc: 'Second' });
+      act(() => result.current.functions.handleConfirm());
+      expect(mockHandleRuleValue).toHaveBeenCalledWith(second, 'Second');
+    });
+
+    it.each([undefined, { desc: 'Cached second' }])('discards stale data on fetch failure (cache: %j)', async (data) => {
+      mockSubmit.mockResolvedValueOnce({ data: { desc: 'First' } });
+      mockSubmit.mockResolvedValueOnce({ isError: true, error: { status: 404 }, data });
+      const { result } = renderConfig();
+      await waitFor(() => expect(result.current.values.json).toEqual({ desc: 'First' }));
+      const second = { label: 'rule2', value: 'rule2' };
+      await act(async () => result.current.functions.handleRuleId(second));
+
+      expect(result.current.values.json).toBeNull();
+      act(() => result.current.functions.handleConfirm());
+      expect(mockHandleRuleValue).toHaveBeenCalledWith(second);
+    });
+
     it('should have handleConfirm function', () => {
       const { result } = renderHook(() =>
         useRuleConfigController({
