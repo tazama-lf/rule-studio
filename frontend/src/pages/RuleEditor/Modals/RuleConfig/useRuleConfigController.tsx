@@ -24,7 +24,6 @@ const useRuleConfigController = ({ handleRuleValue, ruleConfigId, mode }: RuleCo
 
   const { data, isLoading } = useGetRuleConfigsIdsQuery({})
   const [submit, { isLoading: loadingConfig, isFetching }] = useLazyGetRuleConfigQuery()
-  const configLoader = isFetching || loadingConfig
   const { close } = useModal()
 
   const [selection, setSelection] = useState<DropdownOption | null>(null);
@@ -45,6 +44,7 @@ const useRuleConfigController = ({ handleRuleValue, ruleConfigId, mode }: RuleCo
   }, [selection, ruleConfigId, data])
 
   const id = ruleId?.value
+  const configLoader = isFetching || loadingConfig || (id != null && preview?.id !== id)
   const json = preview && preview.id === id ? preview.data : null
 
   useEffect(() => {
