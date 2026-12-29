@@ -13,7 +13,7 @@ export interface ValidationResult {
   warnings: ValidationError[];
 }
 
-export const validateTypeScriptCode = (code: string): ValidationResult => {
+const validateCode = (code: string, testMode: boolean): ValidationResult => {
   const errors: ValidationError[] = [];
   const warnings: ValidationError[] = [];
 
@@ -213,6 +213,8 @@ export const validateTypeScriptCode = (code: string): ValidationResult => {
       }
     });
 
+    if (testMode) warnings.push(...testWarnings(sourceFile));
+
     return {
       isValid: errors.length === 0,
       errors,
@@ -232,43 +234,68 @@ export const validateTypeScriptCode = (code: string): ValidationResult => {
   }
 };
 
-export const validateTestCode = (code: string): ValidationResult => {
-  const result = validateTypeScriptCode(code);
-
-  const additionalWarnings: ValidationError[] = [];
-
-  if (!code.includes('test(') && !code.includes('it(') && !code.includes('describe(')) {
-    additionalWarnings.push({
-      line: 1,
-      column: 1,
-      message: 'No test function found. Expected test(), it(), or describe().',
-      category: 'warning',
-    });
+const isTestCall = (node: ts.CallExpression): boolean => {
+  let callee = node.expression;
+  if (ts.isCallExpression(callee) && ts.isPropertyAccessExpression(callee.expression)
+    && callee.expression.name.text === 'each') {
+    callee = callee.expression.expression;
   }
-
-  if (!code.includes('expect(')) {
-    additionalWarnings.push({
-      line: 1,
-      column: 1,
-      message: 'No expect() assertions found in test code.',
-      category: 'warning',
-    });
+  if (ts.isPropertyAccessExpression(callee) && callee.name.text === 'only') {
+    callee = callee.expression;
   }
-
-  if (code.includes('async') && !code.includes('await')) {
-    additionalWarnings.push({
-      line: 1,
-      column: 1,
-      message: 'Async test function declared but no await keyword found.',
-      category: 'warning',
-    });
-  }
-
-  return {
-    ...result,
-    warnings: [...result.warnings, ...additionalWarnings],
-  };
+  return ts.isIdentifier(callee) && (callee.text === 'test' || callee.text === 'it');
 };
+
+const isMatcherCall = (node: ts.Node): boolean => {
+  if (!ts.isCallExpression(node) || !ts.isPropertyAccessExpression(node.expression)) return false;
+  // Follow the matcher back through modifiers such as .not and .resolves.
+  let receiver = node.expression.expression;
+  while (ts.isPropertyAccessExpression(receiver)) receiver = receiver.expression;
+  return ts.isCallExpression(receiver) && ts.isIdentifier(receiver.expression)
+    && receiver.expression.text === 'expect';
+};
+
+const testWarnings = (source: ts.SourceFile): ValidationError[] => {
+  const warnings: ValidationError[] = [];
+  let foundTest = false;
+
+  const warn = (node: ts.Node, message: string) => {
+    const { line, character } = source.getLineAndCharacterOfPosition(node.getStart(source));
+    warnings.push({ line: line + 1, column: character + 1, message, category: 'warning' });
+  };
+
+  const visit = (node: ts.Node): void => {
+    if (!ts.isCallExpression(node) || !isTestCall(node)) {
+      ts.forEachChild(node, visit);
+      return;
+    }
+    foundTest = true;
+    const callback = node.arguments[1];
+    // Generated cases have inline callbacks. A named helper may live in another file.
+    if (!callback || !(ts.isArrowFunction(callback) || ts.isFunctionExpression(callback))) return;
+    let hasMatcher = false;
+    let hasAwait = false;
+    const inspect = (child: ts.Node, nested = false): void => {
+      // Assertions can run in a forEach callback, but its await belongs to that callback.
+      if (isMatcherCall(child)) hasMatcher = true;
+      if (!nested && ts.isAwaitExpression(child)) hasAwait = true;
+      const inFunction = nested || ts.isFunctionLike(child);
+      ts.forEachChild(child, next => inspect(next, inFunction));
+    };
+    inspect(callback.body);
+    if (!hasMatcher) warn(node, 'No expect() assertions found in this test.');
+    if (callback.modifiers?.some(m => m.kind === ts.SyntaxKind.AsyncKeyword) && !hasAwait) {
+      warn(node, 'Async test function declared but no await keyword found.');
+    }
+  };
+  visit(source);
+  if (!foundTest) warn(source, 'No test function found. Expected test() or it().');
+  return warnings;
+};
+
+export const validateTypeScriptCode = (code: string): ValidationResult => validateCode(code, false);
+
+export const validateTestCode = (code: string): ValidationResult => validateCode(code, true);
 
 export const formatValidationErrors = (errors: ValidationError[]): string => {
   if (errors.length === 0) return '';
