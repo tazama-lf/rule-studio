@@ -153,7 +153,8 @@ const useOverviewController = (props: IOverviewProps) => {
 
         const current = getValues('description')
         if (!current || current === lastDefaultDescription.current) {
-            const next = description.slice(0, DESCRIPTION_MAX_LENGTH)
+            // A UTF-16 length limit can leave half of a surrogate pair at the end.
+            const next = description.slice(0, DESCRIPTION_MAX_LENGTH).replace(/[\uD800-\uDBFF]$/u, '')
             setValue('description', next, { shouldValidate: !!errors.description })
             lastDefaultDescription.current = next
         }
