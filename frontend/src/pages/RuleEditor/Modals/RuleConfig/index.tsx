@@ -31,7 +31,7 @@ const RuleConfig = (props: RuleConfigProps) => {
                     <FormattedJsonSection value={JSON.stringify(values?.json ?? {})} />
                 </Box>
                 {!values?.isView ?
-                    <ModalFooter onSubmit={functions.handleConfirm} title="OK" />
+                    <ModalFooter onSubmit={functions.handleConfirm} isSubmitting={values.configLoader} title="OK" />
                     : null}
             </Grid>
         </Grid>

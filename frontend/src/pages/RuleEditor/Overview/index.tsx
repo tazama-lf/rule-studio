@@ -5,7 +5,7 @@ import Input from "../../../components/Input";
 import Loader from "../../../components/Loader";
 import { Text } from "../../../components/Text";
 import Section from "../../../components/Wrappers/Section";
-import useOverviewController, { type IOverviewProps } from "./useOverviewController";
+import useOverviewController, { DESCRIPTION_MAX_LENGTH, type IOverviewProps } from "./useOverviewController";
 import Button from "../../../components/Button";
 import { Box } from "@mui/material";
 
@@ -131,7 +131,7 @@ const Overview = (props: IOverviewProps) => {
                             type='textarea'
                             label="Description"
                             {...field}
-                            maxLength={255}
+                            maxLength={DESCRIPTION_MAX_LENGTH}
                             error={values.errors.description?.message}
                         />
                     )}

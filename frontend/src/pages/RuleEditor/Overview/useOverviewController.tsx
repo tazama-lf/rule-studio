@@ -1,5 +1,5 @@
 import { yupResolver } from '@hookform/resolvers/yup';
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useForm } from "react-hook-form";
 import toast from "react-hot-toast";
 import type { DropdownOption } from "../../../components/DropDown";
@@ -14,6 +14,8 @@ import { ruleTypes } from "../../../utils/Constants/data";
 import { createRuleSchema } from "../../../validation/schemas";
 import RuleConfig from "../Modals/RuleConfig";
 import ViewNetworkMap from "../Modals/ViewNetworkMap";
+
+export const DESCRIPTION_MAX_LENGTH = 255;
 
 interface RuleFormValues {
     rule_name: string;
@@ -40,6 +42,7 @@ const useOverviewController = (props: IOverviewProps) => {
     const { enableNextTab } = useTab()
     const { mode } = props
     const [versions, setVersions] = useState<string[]>([])
+    const lastDefaultDescription = useRef('')
 
     const { data: types, isLoading } = useGetTypesQuery({})
     const [submit, { isLoading: createLoading }] = useCreateRuleMutation()
@@ -143,10 +146,18 @@ const useOverviewController = (props: IOverviewProps) => {
         return `${rule_no?.[0]}`
     }, [user?.tenantId])
 
-    const handleRuleValue = (val: DropdownOption) => {
+    const handleRuleValue = (val: DropdownOption, description = '') => {
         setValue('rule_config_id', val as { label: string, value: string })
         const name = getRuleName(val?.value as string)
         setValue('rule_name', name)
+
+        const current = getValues('description')
+        if (!current || current === lastDefaultDescription.current) {
+            // A UTF-16 length limit can leave half of a surrogate pair at the end.
+            const next = description.slice(0, DESCRIPTION_MAX_LENGTH).replace(/[\uD800-\uDBFF]$/u, '')
+            setValue('description', next, { shouldValidate: !!errors.description })
+            lastDefaultDescription.current = next
+        }
     }
 
     useEffect(() => {
@@ -163,6 +174,7 @@ const useOverviewController = (props: IOverviewProps) => {
             setValue('txtpVersion', toDropdown(data?.txtp_version as string) as { label: string, value: string } | null)
             setValue('version', (data?.version as string) ?? '')
             setValue('description', (data?.description as string) ?? '')
+            lastDefaultDescription.current = ''
             const name = getRuleName(data?.rule_config_id as string)
             setValue('rule_name', name)
         }

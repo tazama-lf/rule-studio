@@ -1,5 +1,6 @@
 /* eslint-disable */
 import { renderHook, waitFor, act } from '@testing-library/react';
+import { useController } from 'react-hook-form';
 
 const mockExtractData = jest.fn();
 const mockInsertData = jest.fn();
@@ -349,6 +350,60 @@ describe('useOverviewController', () => {
         // Expected: tenant-001-rule-456
         waitFor(() => {
             expect(result.current.values.control._formValues?.rule_name).toContain('tenant-001-rule-456');
+        });
+    });
+
+    describe('rule description defaults', () => {
+        const renderDescription = (data?: { description: string }) => {
+            const { result } = renderHook(() => {
+                const overview = useOverviewController({ mode: data ? 'clone' : null, data });
+                const { field } = useController({ name: 'description', control: overview.values.control });
+                return { overview, field };
+            });
+            const select = (id: string, description?: string) => {
+                act(() => result.current.overview.functions.handleRuleConfig());
+                const modal = mockOpen.mock.calls[mockOpen.mock.calls.length - 1][1];
+                act(() => modal.props.handleRuleValue({ label: id, value: id }, description));
+            };
+            return { result, select };
+        };
+
+        it('refreshes an untouched default and clears it when the next config has none', () => {
+            const { result, select } = renderDescription();
+            select('001@1.0.0', 'First');
+            expect(result.current.field.value).toBe('First');
+            select('002@1.0.0', 'Second');
+            expect(result.current.field.value).toBe('Second');
+            select('003@1.0.0');
+            expect(result.current.field.value).toBe('');
+        });
+
+        it('keeps a long default within the description field limit', () => {
+            const { result, select } = renderDescription();
+            select('001@1.0.0', 'x'.repeat(300));
+            expect(result.current.field.value).toBe('x'.repeat(255));
+        });
+
+        it('keeps whole characters at the description length limit', () => {
+            const { result, select } = renderDescription();
+            select('001@1.0.0', 'x'.repeat(254) + '😀');
+            expect(result.current.field.value).toBe('x'.repeat(254));
+            select('002@1.0.0', 'x'.repeat(253) + '😀');
+            expect(result.current.field.value).toBe('x'.repeat(253) + '😀');
+        });
+
+        it('preserves a manual override when changing configurations', async () => {
+            const { result, select } = renderDescription();
+            select('001@1.0.0', 'First');
+            await act(async () => { result.current.field.onChange('Custom description'); });
+            select('002@1.0.0', 'Second');
+            expect(result.current.field.value).toBe('Custom description');
+        });
+
+        it('preserves the source description when cloning', () => {
+            const { result, select } = renderDescription({ description: 'Source rule' });
+            select('001@1.0.0', 'First');
+            expect(result.current.field.value).toBe('Source rule');
         });
     });
 
